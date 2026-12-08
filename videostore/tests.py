@@ -1,135 +1,132 @@
-from django.test import TestCase
-from unittest.mock import patch, MagicMock
-from django.db.models.signals import post_save
-from django_rq import get_queue
-from videostore.models import Video
-from videostore.signals import video_post_save, enqueue_video_task
-from unittest import mock
+from unittest.mock import patch
+
 import pytest
-from videostore.signals import delete_hls_folder, delete_video_poster, delete_text_subfolder, delete_myfilms_subfolder, delete_gcs_video
+from django.core.files.uploadedfile import SimpleUploadedFile
 
-class VideoSignalTests(TestCase):
-    @patch('videostore.signals.enqueue_video_task') 
-    def test_video_post_save_signal_created(self, mock_enqueue_task):
-        video_instance = Video.objects.create(
-            title="Test Video", 
-            video_file="test_video.mp4"
-        )
-
-        video_post_save(Video, instance=video_instance, created=True)
-
-        mock_enqueue_task.assert_called_once_with(video_instance)
-
-    @patch('videostore.signals.enqueue_video_task')  
-    def test_video_post_save_signal_not_created(self, mock_enqueue_task):
-        video_instance = Video.objects.create(
-            title="Test Video", 
-            video_file="test_video.mp4"
-        )
-
-        video_post_save(Video, instance=video_instance, created=False)
-
-        mock_enqueue_task.assert_not_called()
-
-    @patch('videostore.signals.logger')  
-    @patch('videostore.signals.get_queue')  
-    def test_enqueue_video_task_no_video_file(self, mock_get_queue, mock_logger):
-        video_instance = MagicMock(video_file=None)
-
-        enqueue_video_task(video_instance)
-
-        mock_logger.error.assert_called_once_with(f"No video file associated with instance {video_instance.id}")
-
-        mock_get_queue.assert_not_called()
-
-    @patch('videostore.signals.os.path.splitext')  
-    @patch('videostore.signals.get_video_duration')  
-    @patch('videostore.signals.get_queue')  
-    @patch('videostore.signals.convert_to_hls')  
-    def test_enqueue_video_task_success(self, mock_convert_to_hls, mock_get_queue, mock_get_video_duration, mock_splitext):
-        video_instance = MagicMock()
-        video_instance.video_file.path = "/media/videos/test_video.mp4"
-
-        mock_queue = MagicMock()
-        mock_get_queue.return_value = mock_queue
-
-        mock_splitext.return_value = ("test_video", ".mp4")
-
-        enqueue_video_task(video_instance)
-
-        mock_get_video_duration.assert_called_once_with(video_instance)
-
-        mock_queue.enqueue.assert_called_once_with(mock_convert_to_hls, video_instance.id, video_name="test_video")
-        
-        
-    @pytest.fixture
-    def mock_bucket():
-        return mock.Mock()
-
-    @pytest.fixture
-    def mock_blob():
-        return mock.Mock()
-
-    @pytest.fixture
-    def mock_list_blobs(mock_bucket, mock_blob):
-        mock_bucket.list_blobs.return_value = [mock_blob]
-        return mock_bucket.list_blobs
-
-    def test_delete_hls_folder(mock_bucket, mock_list_blobs, mock_blob, caplog):
-        base_path = "test-video"
-        delete_hls_folder(mock_bucket, base_path)
-        mock_bucket.list_blobs.assert_called_once_with(prefix="hls/test-video/")
-        mock_blob.delete.assert_called_once()
-        assert f"Deleted {mock_blob.name} from Google Cloud Storage" in caplog.text
-        assert "Deleted all files in folder hls/test-video/ from Google Cloud Storage" in caplog.text
+from videostore.models import Video
+from videostore.tasks import RENDITIONS, format_duration, select_renditions
 
 
-    def test_delete_video_poster(mock_bucket, mock_blob, caplog):
-        base_path = "test-video"
-        mock_blob.exists.return_value = True
-        mock_bucket.blob.return_value = mock_blob
-        delete_video_poster(mock_bucket, base_path)
-        mock_bucket.blob.assert_called_once_with("video-posters/test-video.jpg")
-        mock_blob.delete.assert_called_once()
-        assert "Deleted poster video-posters/test-video.jpg from Google Cloud Storage" in caplog.text
+@pytest.fixture(autouse=True)
+def media_root(settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    return tmp_path
 
 
-    def test_delete_video_poster_not_found(mock_bucket, mock_blob, caplog):
-        base_path = "test-video"
-        mock_blob.exists.return_value = False
-        mock_bucket.blob.return_value = mock_blob
-        delete_video_poster(mock_bucket, base_path)
-        mock_bucket.blob.assert_called_once_with("video-posters/test-video.jpg")
-        mock_blob.delete.assert_not_called()
-        assert "Poster video-posters/test-video.jpg not found in Google Cloud Storage" in caplog.text
+def make_video(title="Test Video", filename="Mein Film.mp4", **kwargs):
+    upload = SimpleUploadedFile(filename, b"fake", content_type="video/mp4")
+    return Video.objects.create(title=title, description="desc", video_file=upload, **kwargs)
 
 
-    def test_delete_text_subfolder(mock_bucket, mock_list_blobs, mock_blob, caplog):
-        base_path = "test-video"
-        delete_text_subfolder(mock_bucket, base_path)
-        mock_bucket.list_blobs.assert_called_once_with(prefix="text/test-video/")
-        mock_blob.delete.assert_called_once()
-        assert f"Deleted {mock_blob.name} from Google Cloud Storage" in caplog.text
-        assert "Deleted all files in subfolder text/test-video/ from Google Cloud Storage" in caplog.text
+@pytest.mark.django_db(transaction=True)
+class TestVideoModel:
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_video_key_is_slug_of_filename_and_unique(self, mock_enqueue):
+        first = make_video()
+        second = make_video()
+        assert first.video_key == "mein-film"
+        assert second.video_key == "mein-film-2"
+
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_new_video_is_enqueued_once(self, mock_enqueue):
+        video = make_video()
+        video.title = "Changed"
+        video.save()
+        mock_enqueue.assert_called_once_with(video.pk)
+
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_delete_removes_media_files(self, mock_enqueue, media_root):
+        video = make_video()
+        video.hls_dir.mkdir(parents=True)
+        (video.hls_dir / "master.m3u8").write_text("#EXTM3U")
+        video_path = media_root / video.video_file.name
+
+        video.delete()
+
+        assert not video_path.exists()
+        assert not video.hls_dir.exists()
 
 
-    def test_delete_myfilms_subfolder(mock_bucket, mock_list_blobs, mock_blob, caplog):
-        base_path = "test-video"
-        delete_myfilms_subfolder(mock_bucket, base_path)
-        mock_bucket.list_blobs.assert_called_once_with(prefix="myFilms/test-video/")
-        mock_blob.delete.assert_called_once()
-        assert f"Deleted {mock_blob.name} from Google Cloud Storage" in caplog.text
-        assert "Deleted all files in subfolder myFilms/test-video/ from Google Cloud Storage" in caplog.text
+@pytest.mark.django_db(transaction=True)
+class TestVideoInfoView:
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_lists_only_ready_videos_with_absolute_urls(self, mock_enqueue, client):
+        make_video(title="Pending")
+        ready = make_video(title="Ready", filename="ready.mp4")
+        Video.objects.filter(pk=ready.pk).update(status=Video.Status.READY)
+
+        response = client.get("/api/video/info/")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [v["title"] for v in data] == ["Ready"]
+        assert data[0]["subfolder"] == "ready"
+        assert data[0]["hlsPlaylistUrl"] == "http://testserver/media/hls/ready/master.m3u8"
 
 
-    def test_delete_gcs_video_signal(mocker, mock_bucket, caplog):
-        mocker.patch("videostore.signals.storage.Client", return_value=mock.Mock())
-        mocker.patch("videostore.signals.delete_hls_folder")
-        mocker.patch("videostore.signals.delete_video_poster")
-        mocker.patch("videostore.signals.delete_text_subfolder")
-        mocker.patch("videostore.signals.delete_myfilms_subfolder")
+class TestPreviewView:
+    def test_returns_hls_url(self, client):
+        response = client.get("/api/video/preview/", {"video_key": "ready", "resolution": "720p"})
+        assert response.json() == {"video_url": "http://testserver/media/hls/ready/720p.m3u8"}
 
-        video_instance = mock.Mock(video_file=mock.Mock(name="test-video.mp4"))
-        delete_gcs_video(sender=Video, instance=video_instance)
+    def test_rejects_path_traversal(self, client):
+        response = client.get("/api/video/preview/", {"video_key": "../secret", "resolution": "720p"})
+        assert response.status_code == 400
 
-        assert "Connecting to Google Cloud Storage" in caplog.text
+
+class TestTaskHelpers:
+    def test_select_renditions_never_upscales(self):
+        assert [r.height for r in select_renditions(720)] == [360, 480, 720]
+        assert [r.height for r in select_renditions(2160)] == [r.height for r in RENDITIONS]
+        assert [r.height for r in select_renditions(240)] == [360]
+
+    def test_format_duration(self):
+        assert format_duration(3725.9) == "01:02:05"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestConvertVideo:
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_success_marks_ready_and_deletes_original(self, mock_enqueue, media_root):
+        from videostore import tasks
+
+        video = make_video()
+        original_path = media_root / video.video_file.name
+        assert original_path.exists()
+
+        with patch.object(tasks, "probe", return_value=tasks.SourceInfo(1920, 1080, 75.0)), \
+             patch.object(tasks, "encode_rendition"), \
+             patch.object(tasks, "extract_poster", return_value="posters/mein-film.jpg"):
+            tasks.convert_video(video.pk)
+
+        video.refresh_from_db()
+        assert video.status == Video.Status.READY
+        assert video.video_duration == "00:01:15"
+        assert not video.video_file
+        assert not original_path.exists()
+        assert (video.hls_dir / "master.m3u8").exists()
+
+    @patch("videostore.signals.enqueue_video_conversion")
+    def test_failure_marks_failed_and_keeps_original(self, mock_enqueue, media_root):
+        from videostore import tasks
+
+        video = make_video()
+        original_path = media_root / video.video_file.name
+
+        with patch.object(tasks, "probe", side_effect=RuntimeError("ffprobe kaputt")):
+            with pytest.raises(RuntimeError):
+                tasks.convert_video(video.pk)
+
+        video.refresh_from_db()
+        assert video.status == Video.Status.FAILED
+        assert original_path.exists()
+
+
+def test_release_year_choices_reach_current_year():
+    from datetime import date
+
+    from videostore.models import release_year_choices
+
+    years = [value for value, _ in release_year_choices()]
+    assert years[0] == "2019"
+    assert years[-1] == str(date.today().year)

@@ -1,8 +1,10 @@
 from pathlib import Path
 import environ
+import mimetypes
 import os
-from google.oauth2 import service_account
-from django_redis.cache import RedisCache
+
+# Windows maps .ts to "video/vnd.dlna.mpeg-tts" via the registry; use the HLS standard type everywhere.
+mimetypes.add_type("video/mp2t", ".ts")
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -51,7 +53,6 @@ ROOT_URLCONF = "videoflix.urls"
 INSTALLED_APPS = [
     # other
     "corsheaders",
-    'storages',
 
     # django
     "django.contrib.admin",
@@ -61,6 +62,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     'django.contrib.sites',
+    "django.contrib.postgres",
     "django_rq",
 
     # rest-framework
@@ -159,55 +161,45 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = env("EMAIL_HOST")
-EMAIL_PORT = env("EMAIL_PORT")
+EMAIL_PORT = env.int("EMAIL_PORT")
 EMAIL_HOST_USER = env("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
-EMAIL_USE_TLS = env("EMAIL_USE_TLS")
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL") 
 
 CONTACT_EMAIL_1 = env("CONTACT_EMAIL_1")
 CONTACT_EMAIL_2 = env("CONTACT_EMAIL_2")
 
-# Windows rqworker:
-# python manage.py rqworker --worker-class videoflix.simpleworker.SimpleWorker default
+# Start the RQ worker:
+#   Windows: python manage.py rqworker --worker-class rq.worker.SimpleWorker default
+#   Mac:     OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker default
+#   Linux:   python manage.py rqworker default
+REDIS_URL = env("REDIS_URL", default="redis://localhost:6379")
 
-# Mac rqworker:
-# export DJANGO_SETTINGS_MODULE=videoflix.settings
-# OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker
 RQ_QUEUES = {
     "default": {
-        "HOST": "localhost",
-        "PORT": 6379,
-        "DB": 0,
-        # "PASSWORD": "foobared",
+        "URL": f"{REDIS_URL}/0",
         "DEFAULT_TIMEOUT": 360,
     },
 }
 
-# Redis Cache configuration
+# Max runtime of one video conversion job (seconds)
+VIDEO_CONVERSION_TIMEOUT = env.int("VIDEO_CONVERSION_TIMEOUT", default=4 * 60 * 60)
+
 CACHES = {
-    'default': {
-        'BACKEND': 'django_redis.cache.RedisCache',
-        'LOCATION': 'redis://localhost:6379/1',  # Adjust the port and DB number as needed
-        'OPTIONS': {
-            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
-            # 'PASSWORD': 'foobared',  # Uncomment if Redis requires authentication
-        }
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": f"{REDIS_URL}/1",
+        "OPTIONS": {
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+        },
     }
 }
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+MEDIA_ROOT = BASE_DIR / "media"
 MEDIA_URL = "/media/"
 
 SITE_ID = 1
-
-DEFAULT_FILE_STORAGE = 'django.core.files.storage.FileSystemStorage'
-GS_BUCKET_NAME = env("GS_BUCKET_NAME")
-GS_PROJECT_ID = env("GS_PROJECT_ID")
-GS_CREDENTIALS = service_account.Credentials.from_service_account_file(
-    os.path.join(BASE_DIR, env("GS_CREDENTIALS_FILE"))
-)
 
 # pg_dump:
 #     cd .git\hooks

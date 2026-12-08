@@ -28,7 +28,7 @@ from .views import ContactView
 
 from users.views import UserLoginView, UserCreateView, UserResetPasswordView, ValidateResetTokenView, user_update_username
 from profiles.views import ProfileViewSet
-from videostore.views import get_poster_and_text, get_preview_video, get_full_video, create_gcs_myFilms, get_myFilms
+from videostore.views import get_poster_and_text, get_preview_video, get_myFilms
 
 
 def home_view(response):

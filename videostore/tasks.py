@@ -1,210 +1,160 @@
-import os
-import subprocess
-import glob
+import json
 import logging
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
 from django.conf import settings
-from google.cloud import storage
-from videostore.models import Video
-import time
+
+from .models import Video
 
 
-os.environ['OBJC_DISABLE_INITIALIZE_FORK_SAFETY'] = 'YES'
 logger = logging.getLogger(__name__)
 
-
-def upload_to_gcs(local_file_name, gcs_file_path):
-    try:
-        client = storage.Client(credentials=settings.GS_CREDENTIALS, project=settings.GS_PROJECT_ID)
-        bucket = client.bucket(settings.GS_BUCKET_NAME)
-        blob = bucket.blob(gcs_file_path)       
-        blob.upload_from_filename(local_file_name)           
-        logger.info(f"Uploaded {local_file_name} to {gcs_file_path}")
-    except Exception as e:
-        error_msg = f"Error uploading {local_file_name} to GCS: {e}"
-        logger.error(error_msg)
+POSTER_SECOND = 10
 
 
-def create_master_playlist(base_path, resolutions):
-    master_playlist_path = os.path.join(base_path, 'master.m3u8')
-    
-    with open(master_playlist_path, 'w') as master_playlist:
-        write_master_playlist_header(master_playlist)
-        
-        for resolution in resolutions:
-            bandwidth, width, height = get_bandwidth_and_resolution(resolution)
-            write_stream_info(master_playlist, resolution, bandwidth, width, height)
-    
-    return master_playlist_path
+@dataclass(frozen=True)
+class Rendition:
+    height: int
+    video_kbps: int
+
+    @property
+    def name(self) -> str:
+        return f"{self.height}p"
 
 
-def write_master_playlist_header(master_playlist):
-    master_playlist.write("#EXTM3U\n")
-    master_playlist.write("#EXT-X-VERSION:3\n\n")
+RENDITIONS = [
+    Rendition(360, 800),
+    Rendition(480, 1400),
+    Rendition(720, 2800),
+    Rendition(1080, 5000),
+]
 
 
-def get_bandwidth_and_resolution(resolution):
-    if resolution == '360':
-        return 800000, 640, 360
-    elif resolution == '480':
-        return 1400000, 854, 480
-    elif resolution == '720':
-        return 2800000, 1280, 720
-    elif resolution == '1080':
-        return 5000000, 1920, 1080
-    else:
-        raise ValueError(f"Unsupported resolution: {resolution}")
+@dataclass(frozen=True)
+class SourceInfo:
+    width: int
+    height: int
+    duration: float
 
 
-def write_stream_info(master_playlist, resolution, bandwidth, width, height):
-    playlist_filename = f"{resolution}p.m3u8"
-    master_playlist.write(f"#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={width}x{height}\n")
-    master_playlist.write(f"{playlist_filename}\n\n")
-
-
-
-def check_video_file(video_name):
-    video_path = os.path.join(settings.MEDIA_ROOT, 'videos', f'{video_name}.mp4')
-    
-    if os.path.isfile(video_path):
-        print(f"Die Datei existiert: {video_path}")
-    else:
-        print(f"Die Datei existiert nicht: {video_path}")
-
-
-def convert_to_hls(video_id, video_name=None):
-    print(f"Starting conversion for video id {video_id}")
-    time.sleep(3)
-    check_video_file(video_name)
-    if video_name is None:
-        video_name = str(video_id)
-    base_path = os.path.join(settings.MEDIA_ROOT, 'videos', video_name)
-    video = get_video_instance(video_id)
-    if not video:
+def convert_video(video_id):
+    """RQ job: create poster + HLS renditions for a video and mark it ready."""
+    video = Video.objects.filter(pk=video_id).first()
+    if video is None:
+        logger.warning("Video %s existiert nicht mehr, Konvertierung übersprungen", video_id)
         return
-    output_directory = create_output_directory(base_path)
-    poster_url = extract_and_upload_poster_for_video(video_name, base_path)
-    if not poster_url:
-        print("Failed to extract and upload poster")
-    resolutions = ['360', '480', '720', '1080']
-    for resolution in resolutions:
-        convert_to_resolution(video_id, video_name, base_path, output_directory, resolution)
-    create_and_upload_master_playlist(video_name, output_directory, resolutions)
-    for resolution in resolutions:
-        upload_resolution_files(video_name, output_directory, resolution, video_id)
-    print(f"Finished convert_to_hls function for video id {video_id}")
+    Video.objects.filter(pk=video_id).update(status=Video.Status.PROCESSING)
 
-
-def get_video_instance(video_id):
     try:
-        video = Video.objects.get(id=video_id)
-        print(f"Found video in database: {video.title}")
-        return video
-    except Video.DoesNotExist:
-        print(f"Video with id {video_id} does not exist.")
-        return None
+        source = Path(video.video_file.path)
+        info = probe(source)
+        renditions = select_renditions(info.height)
+
+        hls_dir = video.hls_dir
+        shutil.rmtree(hls_dir, ignore_errors=True)
+        hls_dir.mkdir(parents=True)
+        for rendition in renditions:
+            encode_rendition(source, hls_dir, rendition)
+        write_master_playlist(hls_dir, renditions, info)
+
+        poster_name = extract_poster(source, video.video_key, info.duration)
+    except Exception:
+        logger.exception("Konvertierung von Video %s fehlgeschlagen", video_id)
+        Video.objects.filter(pk=video_id).update(status=Video.Status.FAILED)
+        raise
+
+    original = video.video_file
+    video.video_duration = format_duration(info.duration)
+    video.poster.name = poster_name
+    video.status = Video.Status.READY
+    video.video_file = None
+    video.save(update_fields=["video_duration", "poster", "status", "video_file"])
+    logger.info("Video %s fertig konvertiert (%s)", video_id, ", ".join(r.name for r in renditions))
+    delete_original(original)
 
 
-def create_output_directory(base_path):
-    output_directory = base_path
-    os.makedirs(output_directory, exist_ok=True)
-    return output_directory
+def delete_original(original):
+    """The original upload is not needed after a successful conversion (HLS is served)."""
+    try:
+        original.storage.delete(original.name)
+    except OSError:
+        logger.exception("Original %s konnte nicht gelöscht werden", original.name)
 
 
-def extract_and_upload_poster_for_video(video_name, base_path):
-    print(f"Extracting poster for video {video_name}...")
-    source = f'{base_path}.mp4'
-    poster_url = extract_and_upload_poster(source, video_name)
-    if poster_url:
-        print(f"Poster extracted and uploaded to {poster_url}")
-    return poster_url
-
-
-def convert_to_resolution(video_id, video_name, base_path, output_directory, resolution):
-    print(f"Starting conversion to {resolution}p...")
-    
-    cmd_base = [
-        'ffmpeg',
-        '-i', f'{base_path}.mp4',
-        '-c:a', 'aac',
-        '-ar', '48000',
-        '-b:a', '128k',
-        '-c:v', 'h264',
-        '-profile:v', 'main',
-        '-crf', '20',
-        '-sc_threshold', '0',
-        '-g', '48',
-        '-keyint_min', '48',
-        '-hls_time', '4',
-        '-hls_playlist_type', 'vod'
-    ]
-    
-    bitrates = {'360': '800k', '480': '1400k', '720': '2800k', '1080': '5000k'}
-    scale = f'scale=-2:{resolution}'
-    bitrate = bitrates[resolution]
-    output_ts = f'{output_directory}/{resolution}p_%03d.ts'
-    output_m3u8 = f'{output_directory}/{resolution}p.m3u8'
-    cmd = cmd_base + ['-vf', scale, '-b:v', bitrate, '-hls_segment_filename', output_ts, output_m3u8]
-    print(f"Running FFmpeg command for {resolution}p: {' '.join(cmd)}")
+def run(cmd):
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        print(f"Error converting video id {video_id} for resolution {resolution}: {result.stderr}")
-        return
+        raise RuntimeError(f"{cmd[0]} fehlgeschlagen: {result.stderr[-2000:]}")
+    return result.stdout
 
 
-def create_and_upload_master_playlist(video_name, output_directory, resolutions):
-    print("Creating master playlist...")
-    master_playlist_path = create_master_playlist(output_directory, resolutions)
-    
-    if os.path.exists(master_playlist_path):
-        gcs_master_path = f"hls/{video_name}/master.m3u8"
-        print(f"Uploading master playlist to GCS: {gcs_master_path}")
-        upload_to_gcs(master_playlist_path, gcs_master_path)
-    else:
-        print(f"Master playlist {master_playlist_path} does not exist. Skipping upload.")
+def probe(source: Path) -> SourceInfo:
+    output = run([
+        "ffprobe", "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height:format=duration",
+        "-of", "json", str(source),
+    ])
+    data = json.loads(output)
+    stream = data["streams"][0]
+    return SourceInfo(
+        width=int(stream["width"]),
+        height=int(stream["height"]),
+        duration=float(data["format"]["duration"]),
+    )
 
 
-def upload_resolution_files(video_name, output_directory, resolution, video_id):
-    local_playlist = f"{output_directory}/{resolution}p.m3u8"
-    
-    if os.path.exists(local_playlist):
-        gcs_playlist_path = f"hls/{video_name}/{resolution}p.m3u8"
-        print(f"Uploading {resolution}p playlist to GCS: {gcs_playlist_path}")
-        upload_to_gcs(local_playlist, gcs_playlist_path)
-        ts_files = glob.glob(f"{output_directory}/{resolution}p_*.ts")
-        for ts_file in ts_files:
-            if os.path.exists(ts_file):
-                gcs_ts_path = f"hls/{video_name}/{os.path.basename(ts_file)}"
-                print(f"Uploading TS file to GCS: {gcs_ts_path}")
-                upload_to_gcs(ts_file, gcs_ts_path)
-            else:
-                print(f"TS file {ts_file} does not exist for resolution {resolution} and video id {video_id}")
-    else:
-        print(f"Resolution {resolution} playlist {local_playlist} does not exist for video id {video_id}")
+def select_renditions(source_height: int) -> list[Rendition]:
+    """Never upscale: only renditions up to the source height (at least the smallest one)."""
+    return [r for r in RENDITIONS if r.height <= source_height] or RENDITIONS[:1]
 
 
-def extract_and_upload_poster(video_path, video_name):
-    try:
-        base_path = os.path.abspath(os.path.join(settings.MEDIA_ROOT, 'videos'))
-        posters_dir = os.path.join(base_path, 'posters')
-        os.makedirs(posters_dir, exist_ok=True)
-        local_file_name = os.path.abspath(os.path.join(posters_dir, f'{video_name}.jpg'))
-        cmd = [
-            'ffmpeg',
-            '-i', video_path,
-            '-ss', '00:00:10.000',
-            '-vframes', '1',
-            '-update', '1', 
-            local_file_name 
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            error_msg = f"Error extracting poster for video {video_name}: {result.stderr}"
-            logger.error(error_msg)
-            return None
-        gcs_poster_path = f'video-posters/{video_name}.jpg'
-        upload_to_gcs(local_file_name, gcs_poster_path)        
-        return gcs_poster_path
-    except Exception as e:
-        error_msg = f"Error extracting and uploading poster for video {video_name}: {e}"
-        logger.error(error_msg)
-        return None
+def encode_rendition(source: Path, hls_dir: Path, rendition: Rendition):
+    kbps = rendition.video_kbps
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-i", str(source),
+        "-vf", f"scale=-2:{rendition.height}",
+        "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main",
+        "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k",
+        "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
+        "-c:a", "aac", "-ar", "48000", "-b:a", "128k",
+        "-hls_time", "4",
+        "-hls_playlist_type", "vod",
+        "-hls_segment_filename", str(hls_dir / f"{rendition.name}_%03d.ts"),
+        str(hls_dir / f"{rendition.name}.m3u8"),
+    ])
+
+
+def write_master_playlist(hls_dir: Path, renditions: list[Rendition], info: SourceInfo):
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", ""]
+    for r in renditions:
+        width = round(info.width * r.height / info.height / 2) * 2
+        bandwidth = (r.video_kbps + 128) * 1000
+        lines.append(f"#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={width}x{r.height}")
+        lines.append(f"{r.name}.m3u8")
+    (hls_dir / "master.m3u8").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def extract_poster(source: Path, video_key: str, duration: float) -> str:
+    """Extract a poster frame and return its storage name (relative to MEDIA_ROOT)."""
+    name = f"posters/{video_key}.jpg"
+    target = Path(settings.MEDIA_ROOT) / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    timestamp = min(POSTER_SECOND, duration / 2)
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-ss", f"{timestamp:.3f}", "-i", str(source),
+        "-frames:v", "1", "-q:v", "3",
+        str(target),
+    ])
+    return name
+
+
+def format_duration(seconds: float) -> str:
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours:02}:{minutes:02}:{secs:02}"

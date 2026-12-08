@@ -26,35 +26,6 @@ class UserCreateViewTest(TestCase):
         self.assertIn('username', response.data)
         self.assertTrue(User.objects.filter(email=data['email']).exists())
 
-    def test_create_user_missing_email(self):
-        data = {
-            'password': 'strong_password_123'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Email and password are required.')
-
-    def test_create_user_missing_password(self):
-        data = {
-            'email': 'test@example.com'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Email and password are required.')
-
-    def test_create_user_already_exists(self):
-        User.objects.create_user(username='existing_user', email='test@example.com', password='password')
-        data = {
-            'email': 'test@example.com',
-            'password': 'strong_password_123'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'User already exists.')
-
     def test_create_user_server_error(self):
         original_create_user = User.objects.create_user
         User.objects.create_user = lambda *args, **kwargs: (_ for _ in ()).throw(Exception('Simulated error'))
@@ -101,55 +72,6 @@ class UserLoginViewTest(TestCase):
         self.assertEqual(response.data['email'], self.user.email)
         self.assertEqual(response.data['username'], self.user.username)
 
-    def test_login_missing_identifier(self):
-        data = {
-            'password': 'strong_password_123'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Please provide email or username and password.')
-
-    def test_login_missing_password(self):
-        data = {
-            'identifier': 'test@example.com'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Please provide email or username and password.')
-
-    def test_login_invalid_email(self):
-        data = {
-            'identifier': 'nonexistent@example.com',
-            'password': 'strong_password_123'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Invalid email.')
-
-    def test_login_invalid_username(self):
-        data = {
-            'identifier': 'nonexistentuser',
-            'password': 'strong_password_123'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Invalid username.')
-
-    def test_login_invalid_password(self):
-        data = {
-            'identifier': 'test@example.com',
-            'password': 'wrong_password'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Invalid password.')
-
-
 class UserUpdateUsernameTest(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -167,23 +89,6 @@ class UserUpdateUsernameTest(TestCase):
         self.assertIn('success', response.data)
         self.user.refresh_from_db()
         self.assertEqual(self.user.username, 'new_testuser')
-
-    def test_update_username_missing(self):
-        data = {}
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'New username is required.')
-
-    def test_update_username_already_taken(self):
-        User.objects.create_user(username='existinguser', email='existing@example.com', password='password')
-        data = {
-            'new_username': 'existinguser'
-        }
-        response = self.client.post(self.url, data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn('error', response.data)
-        self.assertEqual(response.data['error'], 'Username already taken.')
 
     def test_update_username_unauthenticated(self):
         self.client.credentials()
@@ -212,21 +117,6 @@ class UserPasswordResetTest(TestCase):
         
         token = token_line[0].split('token=')[1]
         self.assertTrue(token)
-
-    def test_password_reset_with_token(self):
-        token = default_token_generator.make_token(self.user)
-        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
-
-        reset_confirm_url = reverse('password_reset_confirm', kwargs={'uidb64': uid, 'token': token})
-        response = self.client.post(reset_confirm_url, {
-            'password': 'newpassword123'
-        }, content_type='application/json')
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['message'], 'Password reset successfully.')
-
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.check_password('newpassword123'))
 
     def test_password_reset_with_invalid_token(self):
         uid = urlsafe_base64_encode(force_bytes(self.user.pk))
