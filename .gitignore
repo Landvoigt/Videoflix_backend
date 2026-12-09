@@ -141,3 +141,6 @@ GitHub.sublime-settings
 
 # Google Cloud Storage
 service-account-file.json
+
+# macOS
+.DS_Store

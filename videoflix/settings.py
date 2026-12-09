@@ -1,7 +1,8 @@
-from pathlib import Path
-import environ
 import mimetypes
-import os
+from datetime import timedelta
+from pathlib import Path
+
+import environ
 
 # Windows maps .ts to "video/vnd.dlna.mpeg-tts" via the registry; use the HLS standard type everywhere.
 mimetypes.add_type("video/mp2t", ".ts")
@@ -10,71 +11,48 @@ mimetypes.add_type("video/mp2t", ".ts")
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env()
-environ.Env.read_env()
+environ.Env.read_env(BASE_DIR / "videoflix" / ".env")
 
+
+# --- Core -------------------------------------------------------------------
 
 SECRET_KEY = env("SECRET_KEY")
 
-DEBUG = True
+DEBUG = env.bool("DEBUG", default=False)
 
-FRONTEND_URL = "http://localhost:4200"
-BACKEND_URL = "http://localhost:8000"
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:4200")
 
 if DEBUG:
     ALLOWED_HOSTS = env.list("ALLOWED_HOSTS")
     CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS")
     CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS")
-
-    SECURE_SSL_REDIRECT = False
-    SESSION_COOKIE_SECURE = False
-    CSRF_COOKIE_SECURE = False
 else:
     ALLOWED_HOSTS = env.list("ALLOWED_HOSTS_PROD")
     CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS_PROD")
     CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS_PROD")
 
-    SECURE_SSL_REDIRECT = True
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-
-SECURE_HSTS_SECONDS = 31536000
-SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
-
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-SECURE_CONTENT_TYPE_NOSNIFF = True
-X_FRAME_OPTIONS = "DENY"
-REFERRER_POLICY = "no-referrer"
-
-CORS_ALLOW_CREDENTIALS = True
-
 ROOT_URLCONF = "videoflix.urls"
+WSGI_APPLICATION = "videoflix.wsgi.application"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 INSTALLED_APPS = [
-    # other
-    "corsheaders",
-
-    # django
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    'django.contrib.sites',
     "django.contrib.postgres",
+
+    "corsheaders",
     "django_rq",
-
-    # rest-framework
     "rest_framework",
-    "rest_framework.authtoken",
-    "django_rest_passwordreset",
+    "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
 
-    # apps
-    "users",
-    'verification_token.apps.EmailVerificationConfig',
-    "profiles",
-    "videostore.apps.VideostoreConfig",
+    "user",
+    "video",
+    "contact",
 ]
 
 MIDDLEWARE = [
@@ -91,11 +69,10 @@ MIDDLEWARE = [
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [os.path.join(BASE_DIR, "templates")],
+        "DIRS": [],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
-                "django.template.context_processors.debug",
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
@@ -104,78 +81,53 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = "videoflix.wsgi.application"
+
+# --- Security ---------------------------------------------------------------
+
+SECURE_SSL_REDIRECT = not DEBUG
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_HSTS_SECONDS = 0 if DEBUG else 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_HSTS_PRELOAD = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "no-referrer"
+X_FRAME_OPTIONS = "DENY"
+
+# The refresh token cookie is sent cross-origin from the frontend.
+CORS_ALLOW_CREDENTIALS = True
+
+
+# --- Database & cache -------------------------------------------------------
 
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.environ.get("POSTGRES_DB"),
-        "USER": os.environ.get("POSTGRES_USER"),
-        "PASSWORD": os.environ.get("POSTGRES_PASSWORD"),
-        "HOST": os.environ.get("POSTGRES_HOST"),
-        "PORT": os.environ.get("POSTGRES_PORT"),
+        "NAME": env("POSTGRES_DB"),
+        "USER": env("POSTGRES_USER"),
+        "PASSWORD": env("POSTGRES_PASSWORD"),
+        "HOST": env("POSTGRES_HOST", default="localhost"),
+        "PORT": env("POSTGRES_PORT", default="5432"),
         "CONN_MAX_AGE": 600,
         "CONN_HEALTH_CHECKS": True,
     }
 }
 
-AUTH_PASSWORD_VALIDATORS = [
-    {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
-    },
-    {
-        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
-    },
-]
-
-REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
-        "rest_framework.authentication.SessionAuthentication",
-    ],
-    "DEFAULT_PERMISSION_CLASSES": [
-        # "rest_framework.permissions.IsAuthenticated",
-    ],
-}
-
-DJANGO_REST_MULTITOKENAUTH_RESET_TOKEN_EXPIRY_TIME = 24  # time in hours (Default: 24)
-
-LANGUAGE_CODE = "en-us"
-
-TIME_ZONE = "UTC"
-
-USE_I18N = True
-
-USE_TZ = True
-
-STATIC_URL = "static/"
-STATIC_ROOT = os.path.join(BASE_DIR, "static")
-
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = env("EMAIL_HOST")
-EMAIL_PORT = env.int("EMAIL_PORT")
-EMAIL_HOST_USER = env("EMAIL_HOST_USER")
-EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
-EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS")
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL") 
-
-CONTACT_EMAIL_1 = env("CONTACT_EMAIL_1")
-CONTACT_EMAIL_2 = env("CONTACT_EMAIL_2")
-
-# Start the RQ worker:
-#   Windows: python manage.py rqworker --worker-class rq.worker.SimpleWorker default
-#   Mac:     OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker default
-#   Linux:   python manage.py rqworker default
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379")
 
+CACHES = {
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": f"{REDIS_URL}/1",
+        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+    }
+}
+
+# Background jobs (video conversion, emails). Start a worker with:
+#   Windows: python manage.py rqworker --worker-class rq.worker.SimpleWorker default
+#   macOS:   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker default
+#   Linux:   python manage.py rqworker default
 RQ_QUEUES = {
     "default": {
         "URL": f"{REDIS_URL}/0",
@@ -186,27 +138,125 @@ RQ_QUEUES = {
 # Max runtime of one video conversion job (seconds)
 VIDEO_CONVERSION_TIMEOUT = env.int("VIDEO_CONVERSION_TIMEOUT", default=4 * 60 * 60)
 
-CACHES = {
-    "default": {
-        "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": f"{REDIS_URL}/1",
-        "OPTIONS": {
-            "CLIENT_CLASS": "django_redis.client.DefaultClient",
-        },
-    }
+
+# --- Authentication ---------------------------------------------------------
+
+AUTH_USER_MODEL = "user.User"
+
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# Lifetime of email verification and password reset links (seconds)
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": False,
+    "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
-MEDIA_ROOT = BASE_DIR / "media"
+# The refresh token never reaches JavaScript: it lives in an HttpOnly cookie
+# that is only sent to the auth endpoints.
+REFRESH_COOKIE = {
+    "NAME": "refresh_token",
+    "PATH": "/api/auth/",
+    "SECURE": not DEBUG,
+    "SAMESITE": "Lax",
+}
+
+
+# --- REST framework ---------------------------------------------------------
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+    ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": "10/min",
+        "email": "5/hour",
+        "contact": "5/hour",
+    },
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Videoflix API",
+    "DESCRIPTION": "Backend of the Videoflix streaming app.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    # Public while developing, admins only (via admin login) in production.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny" if DEBUG else "rest_framework.permissions.IsAdminUser"],
+    "SERVE_AUTHENTICATION": ["rest_framework.authentication.SessionAuthentication"],
+}
+
+
+# --- Email ------------------------------------------------------------------
+
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = env("EMAIL_HOST")
+EMAIL_PORT = env.int("EMAIL_PORT")
+EMAIL_HOST_USER = env("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS")
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL")
+
+CONTACT_RECIPIENTS = [
+    address for address in (env("CONTACT_EMAIL_1", default=""), env("CONTACT_EMAIL_2", default="")) if address
+]
+
+
+# --- Logging ----------------------------------------------------------------
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "simple": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "simple"},
+    },
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        app: {"level": env("LOG_LEVEL", default="INFO")} for app in ("user", "video", "contact", "videoflix")
+    },
+}
+
+
+# --- Internationalization ---------------------------------------------------
+
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "UTC"
+USE_I18N = True
+USE_TZ = True
+
+
+# --- Static & media files ---------------------------------------------------
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "static"
+
 MEDIA_URL = "/media/"
-
-SITE_ID = 1
-
-# pg_dump:
-#     cd .git\hooks
-#     echo #!/bin/sh > post-merge
-#     echo # This script runs the database backup and restore script >> post-merge
-#     echo ./db_backup_and_restore.bat >> post-merge
-#     echo echo "Post-merge hook completed" >> post-merge
-
-#     type post-merge
-
+MEDIA_ROOT = BASE_DIR / "media"

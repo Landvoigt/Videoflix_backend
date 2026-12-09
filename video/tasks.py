@@ -1,0 +1,231 @@
+import json
+import logging
+import shutil
+import subprocess
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+
+from django.conf import settings
+from django.core.cache import cache
+
+from .models import LIST_CACHE_KEY, Video
+
+
+logger = logging.getLogger(__name__)
+
+POSTER_SECOND = 10
+POSTER_MAX_WIDTH = 1280
+KEYFRAME_SECONDS = 2
+SEGMENT_SECONDS = 4
+UPSCALE_TOLERANCE = 1.02
+
+
+@dataclass(frozen=True)
+class Rendition:
+    name: str
+    box_width: int
+    box_height: int
+    video_kbps: int
+
+
+RENDITIONS = [
+    Rendition("360p", 640, 360, 800),
+    Rendition("480p", 854, 480, 1400),
+    Rendition("720p", 1280, 720, 2800),
+    Rendition("1080p", 1920, 1080, 5000),
+    Rendition("2160p", 3840, 2160, 14000),
+]
+
+
+@dataclass(frozen=True)
+class SourceInfo:
+    width: int
+    height: int
+    duration: float
+    has_audio: bool
+
+    @property
+    def is_portrait(self):
+        return self.height > self.width
+
+
+@dataclass(frozen=True)
+class Output:
+    rendition: Rendition
+    width: int
+    height: int
+
+
+def convert_video(video_id):
+    """RQ job: create poster + HLS renditions for a video and mark it ready."""
+    video = Video.objects.filter(pk=video_id).first()
+    if video is None:
+        logger.warning("Video %s no longer exists, skipping conversion", video_id)
+        return
+    Video.objects.filter(pk=video_id).update(status=Video.Status.PROCESSING)
+
+    work_dir = video.hls_dir.with_name(f"{video.key}.tmp")
+    try:
+        source = Path(video.source_file.path)
+        info = probe(source)
+        outputs = plan_outputs(info)
+
+        shutil.rmtree(work_dir, ignore_errors=True)
+        work_dir.mkdir(parents=True)
+        encode_hls(source, work_dir, outputs, info)
+        poster_name = extract_poster(source, video.key, info.duration)
+        publish(work_dir, video.hls_dir)
+    except Exception:
+        logger.exception("Conversion of video %s failed", video_id)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        Video.objects.filter(pk=video_id).update(status=Video.Status.FAILED)
+        raise
+
+    source_name, storage = video.source_file.name, video.source_file.storage
+    Video.objects.filter(pk=video_id).update(
+        status=Video.Status.READY,
+        duration=timedelta(seconds=round(info.duration)),
+        max_resolution=outputs[-1].rendition.box_height,
+        poster=poster_name,
+        source_file="",
+    )
+    invalidate_list_cache()
+    logger.info("Video %s converted (%s)", video_id, ", ".join(o.rendition.name for o in outputs))
+    delete_source(storage, source_name)
+
+
+def invalidate_list_cache():
+    cache.delete(LIST_CACHE_KEY)
+
+
+def delete_source(storage, name):
+    """The upload is not needed after a successful conversion (the HLS renditions are served)."""
+    try:
+        storage.delete(name)
+    except OSError:
+        logger.exception("Could not delete source file %s", name)
+
+
+def run(cmd):
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} failed: {result.stderr[-2000:]}")
+    return result.stdout
+
+
+def probe(source: Path) -> SourceInfo:
+    output = run([
+        "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_type,width,height:format=duration",
+        "-of", "json", str(source),
+    ])
+    data = json.loads(output)
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if video is None:
+        raise RuntimeError("The file has no video stream.")
+    return SourceInfo(
+        width=int(video["width"]),
+        height=int(video["height"]),
+        duration=float(data["format"]["duration"]),
+        has_audio=any(s.get("codec_type") == "audio" for s in streams),
+    )
+
+
+def even(value: float) -> int:
+    return max(2, round(value / 2) * 2)
+
+
+def fit(info: SourceInfo, rendition: Rendition) -> tuple[float, int, int]:
+    """Scale factor and size to fit the source into the rendition box (box turned for portrait videos)."""
+    box_w, box_h = rendition.box_width, rendition.box_height
+    if info.is_portrait:
+        box_w, box_h = box_h, box_w
+    factor = min(box_w / info.width, box_h / info.height)
+    applied = min(factor, 1.0)
+    return factor, even(info.width * applied), even(info.height * applied)
+
+
+def plan_outputs(info: SourceInfo) -> list[Output]:
+    """Every rendition the source is big enough for (never upscale), at least the smallest one."""
+    outputs = []
+    for rendition in RENDITIONS:
+        factor, width, height = fit(info, rendition)
+        if factor <= UPSCALE_TOLERANCE:
+            outputs.append(Output(rendition, width, height))
+    if not outputs:
+        _, width, height = fit(info, RENDITIONS[0])
+        outputs.append(Output(RENDITIONS[0], width, height))
+    return outputs
+
+
+def build_hls_command(source: Path, work_dir: Path, outputs: list[Output], info: SourceInfo) -> list[str]:
+    """One ffmpeg run: the source is decoded once and encoded into all renditions in parallel."""
+    count = len(outputs)
+    splits = "".join(f"[s{i}]" for i in range(count))
+    scales = ";".join(f"[s{i}]scale={o.width}:{o.height}[v{i}]" for i, o in enumerate(outputs))
+
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-i", str(source),
+        "-filter_complex", f"[0:v]split={count}{splits};{scales}",
+    ]
+    for i, output in enumerate(outputs):
+        kbps = output.rendition.video_kbps
+        cmd += [
+            "-map", f"[v{i}]",
+            f"-b:v:{i}", f"{kbps}k", f"-maxrate:v:{i}", f"{kbps}k", f"-bufsize:v:{i}", f"{kbps * 2}k",
+        ]
+        if info.has_audio:
+            cmd += ["-map", "0:a:0"]
+
+    cmd += [
+        "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
+        "-sc_threshold", "0", "-force_key_frames", f"expr:gte(t,n_forced*{KEYFRAME_SECONDS})",
+    ]
+    if info.has_audio:
+        cmd += ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
+
+    stream_map = " ".join(
+        f"v:{i},a:{i},name:{o.rendition.name}" if info.has_audio else f"v:{i},name:{o.rendition.name}"
+        for i, o in enumerate(outputs)
+    )
+    cmd += [
+        "-f", "hls",
+        "-hls_time", str(SEGMENT_SECONDS),
+        "-hls_playlist_type", "vod",
+        "-hls_flags", "independent_segments",
+        "-hls_segment_filename", str(work_dir / "%v_%03d.ts"),
+        "-master_pl_name", "master.m3u8",
+        "-var_stream_map", stream_map,
+        str(work_dir / "%v.m3u8"),
+    ]
+    return cmd
+
+
+def encode_hls(source: Path, work_dir: Path, outputs: list[Output], info: SourceInfo):
+    run(build_hls_command(source, work_dir, outputs, info))
+
+
+def publish(work_dir: Path, hls_dir: Path):
+    """Swap the finished renditions in at the end, so a re-conversion never breaks the running stream."""
+    shutil.rmtree(hls_dir, ignore_errors=True)
+    work_dir.rename(hls_dir)
+
+
+def extract_poster(source: Path, key: str, duration: float) -> str:
+    """Extract a poster frame and return its storage name (relative to MEDIA_ROOT)."""
+    name = f"posters/{key}.jpg"
+    target = Path(settings.MEDIA_ROOT) / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    timestamp = min(POSTER_SECOND, duration / 2)
+    run([
+        "ffmpeg", "-y", "-v", "error",
+        "-ss", f"{timestamp:.3f}", "-i", str(source),
+        "-frames:v", "1",
+        "-vf", f"scale='min({POSTER_MAX_WIDTH},iw)':-2",
+        "-q:v", "3",
+        str(target),
+    ])
+    return name
