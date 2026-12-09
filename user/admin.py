@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm as BaseUserChangeForm
 
-from .models import Profile, User, WatchlistEntry
+from .models import Profile, User, WatchlistEntry, WatchProgress
 
 
 class UserCreationForm(AdminUserCreationForm):
@@ -54,6 +54,16 @@ class WatchlistEntryInline(admin.TabularInline):
     readonly_fields = ("added_at",)
 
 
+class WatchProgressInline(admin.TabularInline):
+    model = WatchProgress
+    extra = 0
+    fields = ("video", "position", "completed", "updated_at")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
     list_display = ("name", "user", "avatar_id", "language", "created_at")
@@ -61,4 +71,4 @@ class ProfileAdmin(admin.ModelAdmin):
     search_fields = ("name", "user__email")
     readonly_fields = ("created_at",)
     autocomplete_fields = ("user",)
-    inlines = [WatchlistEntryInline]
+    inlines = [WatchlistEntryInline, WatchProgressInline]

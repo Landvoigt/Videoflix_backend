@@ -3,6 +3,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 # Windows maps .ts to "video/vnd.dlna.mpeg-tts" via the registry; use the HLS standard type everywhere.
 mimetypes.add_type("video/mp2t", ".ts")
@@ -214,12 +215,18 @@ SPECTACULAR_SETTINGS = {
 
 # --- Email ------------------------------------------------------------------
 
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = env("EMAIL_HOST")
-EMAIL_PORT = env.int("EMAIL_PORT")
-EMAIL_HOST_USER = env("EMAIL_HOST_USER")
-EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
-EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS")
+MAILERS = {
+    "default": {
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": {
+            "host": env("EMAIL_HOST"),
+            "port": env.int("EMAIL_PORT"),
+            "username": env("EMAIL_HOST_USER"),
+            "password": env("EMAIL_HOST_PASSWORD"),
+            "use_tls": env.bool("EMAIL_USE_TLS"),
+        },
+    },
+}
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL")
 
 CONTACT_RECIPIENTS = [
@@ -260,3 +267,9 @@ STATIC_ROOT = BASE_DIR / "static"
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+# Streams are only reachable through signed, expiring links (checked by nginx `secure_link`).
+MEDIA_SIGNING_KEY = env("MEDIA_SIGNING_KEY", default=SECRET_KEY if DEBUG else None)
+if not MEDIA_SIGNING_KEY:
+    raise ImproperlyConfigured("Set MEDIA_SIGNING_KEY (it must match the key in the nginx config).")
+MEDIA_LINK_TTL = env.int("MEDIA_LINK_TTL", default=6 * 60 * 60)

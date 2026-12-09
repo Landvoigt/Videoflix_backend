@@ -3,12 +3,11 @@ import shutil
 
 import django_rq
 from django.conf import settings
-from django.core.cache import cache
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .models import LIST_CACHE_KEY, Video
+from .models import Series, Video, invalidate_catalog_cache
 from .tasks import convert_video
 
 
@@ -35,6 +34,13 @@ def delete_video_files(sender, instance, **kwargs):
         shutil.rmtree(instance.hls_dir, ignore_errors=True)
 
 
+@receiver(post_delete, sender=Series)
+def delete_series_poster(sender, instance, **kwargs):
+    if instance.poster:
+        instance.poster.storage.delete(instance.poster.name)
+
+
 @receiver([post_save, post_delete], sender=Video)
-def invalidate_list_cache(sender, **kwargs):
-    cache.delete(LIST_CACHE_KEY)
+@receiver([post_save, post_delete], sender=Series)
+def invalidate_cache(sender, **kwargs):
+    invalidate_catalog_cache()

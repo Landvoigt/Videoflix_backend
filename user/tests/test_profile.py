@@ -68,7 +68,7 @@ class TestWatchlist:
 
         videos = auth_client.get(url).json()
         assert [v["key"] for v in videos] == [ready_video.key]
-        assert videos[0]["hls_url"].startswith("http://testserver/media/hls/")
+        assert videos[0]["hls_url"].startswith("http://testserver/media/secure/")
 
         assert auth_client.delete(f"{url}{ready_video.key}/").status_code == 204
         assert not WatchlistEntry.objects.exists()

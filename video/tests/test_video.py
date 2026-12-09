@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -181,7 +182,7 @@ class TestVideoApi:
         assert [v["title"] for v in videos] == ["Ready"]
         assert videos[0]["key"] == "ready"
         assert videos[0]["duration"] == "00:06:04"
-        assert videos[0]["hls_url"] == "http://testserver/media/hls/ready/master.m3u8"
+        assert re.fullmatch(r"http://testserver/media/secure/[\w-]{22}/\d+/hls/ready/master\.m3u8", videos[0]["hls_url"])
 
     def test_list_cache_is_invalidated_on_change(self, auth_client):
         video = make_ready_video()

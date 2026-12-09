@@ -7,9 +7,8 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.core.cache import cache
 
-from .models import LIST_CACHE_KEY, Video
+from .models import Video, invalidate_catalog_cache
 
 
 logger = logging.getLogger(__name__)
@@ -90,13 +89,9 @@ def convert_video(video_id):
         poster=poster_name,
         source_file="",
     )
-    invalidate_list_cache()
+    invalidate_catalog_cache()
     logger.info("Video %s converted (%s)", video_id, ", ".join(o.rendition.name for o in outputs))
     delete_source(storage, source_name)
-
-
-def invalidate_list_cache():
-    cache.delete(LIST_CACHE_KEY)
 
 
 def delete_source(storage, name):
