@@ -15,9 +15,9 @@ class SessionLoginView(PublicAPIView):
     def post(self, request):
         serializer = SessionLoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email, password = serializer.validated_data["email"], serializer.validated_data["password"]
+        login, password = serializer.validated_data["login"], serializer.validated_data["password"]
 
-        user = User.objects.filter(email=email).first()
+        user = User.objects.find_by_login(login)
         if user is None:
             User().set_password(password)  # same hashing time as for real users, so no timing leak
             return self.invalid_credentials()
@@ -33,6 +33,6 @@ class SessionLoginView(PublicAPIView):
     @staticmethod
     def invalid_credentials():
         return Response(
-            {"detail": "Invalid email or password.", "code": "invalid_credentials"},
+            {"detail": "Invalid login or password.", "code": "invalid_credentials"},
             status=status.HTTP_401_UNAUTHORIZED,
         )

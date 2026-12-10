@@ -25,14 +25,14 @@ def link_params(email):
     return {"uid": match.group(1), "token": match.group(2)}
 
 
-def login(client, email="viewer@example.com", password=PASSWORD):
-    return client.post(LOGIN_URL, {"email": email, "password": password}, format="json")
+def login(client, login="viewer@example.com", password=PASSWORD):
+    return client.post(LOGIN_URL, {"login": login, "password": password}, format="json")
 
 
 @pytest.mark.django_db
 class TestRegistration:
     def test_creates_inactive_user_and_sends_verification_link(self, api_client, mailoutbox):
-        response = api_client.post(REGISTER_URL, {"email": "New@Example.com", "password": PASSWORD}, format="json")
+        response = api_client.post(REGISTER_URL, {"email": "New@Example.com", "username": "newviewer", "password": PASSWORD}, format="json")
 
         assert response.status_code == 201
         user = User.objects.get(email="new@example.com")
@@ -41,20 +41,20 @@ class TestRegistration:
         assert "verify-email?uid=" in mailoutbox[0].body
 
     def test_existing_email_gets_same_answer_without_new_user(self, api_client, user, mailoutbox):
-        response = api_client.post(REGISTER_URL, {"email": user.email, "password": PASSWORD}, format="json")
+        response = api_client.post(REGISTER_URL, {"email": user.email, "username": "newviewer", "password": PASSWORD}, format="json")
 
         assert response.status_code == 201
         assert User.objects.count() == 1
         assert mailoutbox == []
 
     def test_rejects_weak_password(self, api_client):
-        response = api_client.post(REGISTER_URL, {"email": "new@example.com", "password": "12345678"}, format="json")
+        response = api_client.post(REGISTER_URL, {"email": "new@example.com", "username": "newviewer", "password": "12345678"}, format="json")
 
         assert response.status_code == 400
         assert "password" in response.json()
 
     def test_verification_link_activates_once(self, api_client, mailoutbox):
-        api_client.post(REGISTER_URL, {"email": "new@example.com", "password": PASSWORD}, format="json")
+        api_client.post(REGISTER_URL, {"email": "new@example.com", "username": "newviewer", "password": PASSWORD}, format="json")
         params = link_params(mailoutbox[0])
 
         assert api_client.post(VERIFY_URL, params, format="json").status_code == 200
@@ -62,7 +62,7 @@ class TestRegistration:
         assert api_client.post(VERIFY_URL, params, format="json").status_code == 400
 
     def test_verification_rejects_tampered_token(self, api_client, mailoutbox):
-        api_client.post(REGISTER_URL, {"email": "new@example.com", "password": PASSWORD}, format="json")
+        api_client.post(REGISTER_URL, {"email": "new@example.com", "username": "newviewer", "password": PASSWORD}, format="json")
         params = {**link_params(mailoutbox[0]), "token": "abc-123"}
 
         assert api_client.post(VERIFY_URL, params, format="json").status_code == 400
@@ -87,11 +87,11 @@ class TestLogin:
         assert api_client.get(ME_URL).json()["email"] == user.email
 
     def test_email_is_case_insensitive(self, api_client, user):
-        assert login(api_client, email="VIEWER@example.com").status_code == 200
+        assert login(api_client, login="VIEWER@example.com").status_code == 200
 
     @pytest.mark.parametrize("email, password", [("viewer@example.com", "wrong"), ("nobody@example.com", PASSWORD)])
     def test_wrong_credentials_give_one_generic_error(self, api_client, user, email, password):
-        response = login(api_client, email=email, password=password)
+        response = login(api_client, login=email, password=password)
 
         assert response.status_code == 401
         assert response.json()["code"] == "invalid_credentials"
@@ -214,3 +214,53 @@ class TestCleanup:
         delete_unverified_accounts()
 
         assert set(User.objects.values_list("email", flat=True)) == {user.email, fresh.email}
+
+
+@pytest.mark.django_db
+class TestUsername:
+    def test_login_with_username_or_email(self, api_client, user):
+        assert login(api_client, login="viewer").status_code == 200
+        assert login(api_client, login="VIEWER").status_code == 200
+        assert login(api_client, login="viewer@example.com").status_code == 200
+        assert login(api_client, login="viewer", password="wrong").status_code == 401
+
+    def test_register_requires_a_free_valid_username(self, api_client, user):
+        def register(username, email="new@example.com"):
+            data = {"email": email, "password": PASSWORD}
+            if username is not None:
+                data["username"] = username
+            return api_client.post(REGISTER_URL, data, format="json")
+
+        assert register(None).status_code == 400
+        assert register("Viewer").json() == {"username": ["This username is already taken."]}
+        assert "username" in register("no spaces!").json()
+        assert "username" in register("ab").json()
+        assert register("newviewer").status_code == 201
+        assert get_user_model().objects.get(email="new@example.com").username == "newviewer"
+
+    def test_taken_username_is_reported_even_for_a_registered_email(self, api_client, user):
+        response = api_client.post(
+            REGISTER_URL, {"email": user.email, "username": "viewer", "password": PASSWORD}, format="json"
+        )
+
+        assert response.status_code == 400
+
+    def test_username_can_be_changed_but_must_stay_unique(self, auth_client, django_user_model):
+        django_user_model.objects.create_user(email="other@example.com", username="taken", password=PASSWORD)
+
+        assert auth_client.patch(ME_URL, {"username": "TAKEN"}, format="json").status_code == 400
+        assert auth_client.patch(ME_URL, {"username": "ada.l"}, format="json").json()["username"] == "ada.l"
+        assert auth_client.patch(ME_URL, {"username": "ADA.L"}, format="json").status_code == 200
+
+    def test_admin_login_accepts_username(self, client, django_user_model):
+        django_user_model.objects.create_superuser(email="boss@example.com", username="boss", password=PASSWORD)
+
+        response = client.post("/admin/login/", {"username": "boss", "password": PASSWORD, "next": "/admin/"})
+
+        assert response.status_code == 302 and response.url == "/admin/"
+
+    def test_username_is_generated_when_created_without_one(self, django_user_model):
+        first = django_user_model.objects.create_user(email="sam+tag@example.com", password=PASSWORD)
+        second = django_user_model.objects.create_user(email="sam+tag@other.com", password=PASSWORD)
+
+        assert (first.username, second.username) == ("samtag", "samtag2")

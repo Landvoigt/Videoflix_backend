@@ -37,7 +37,7 @@ def api_client():
 
 @pytest.fixture
 def user(db, django_user_model):
-    return django_user_model.objects.create_user(email="viewer@example.com", password=PASSWORD)
+    return django_user_model.objects.create_user(email="viewer@example.com", username="viewer", password=PASSWORD)
 
 
 @pytest.fixture

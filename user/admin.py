@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm as BaseUserChangeForm
 
@@ -7,10 +8,19 @@ from user_profile.models import Profile
 from .models import User
 
 
+class LoginForm(AdminAuthenticationForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].label = "Email or username"
+
+
+admin.site.login_form = LoginForm
+
+
 class UserCreationForm(AdminUserCreationForm):
     class Meta(AdminUserCreationForm.Meta):
         model = User
-        fields = ("email",)
+        fields = ("email", "username")
 
 
 class UserChangeForm(BaseUserChangeForm):
@@ -34,17 +44,17 @@ class UserAdmin(BaseUserAdmin):
     inlines = [ProfileInline]
 
     ordering = ("email",)
-    list_display = ("email", "first_name", "last_name", "is_active", "is_staff", "created_at", "last_login")
+    list_display = ("email", "username", "first_name", "last_name", "is_active", "is_staff", "created_at", "last_login")
     list_filter = ("is_active", "is_staff", "is_superuser")
-    search_fields = ("email", "first_name", "last_name")
+    search_fields = ("email", "username", "first_name", "last_name")
     readonly_fields = ("last_login", "created_at", "updated_at", "created_by", "updated_by")
 
     fieldsets = (
-        (None, {"fields": ("email", "password")}),
+        (None, {"fields": ("email", "username", "password")}),
         ("Personal info", {"fields": ("first_name", "last_name")}),
         ("Permissions", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
         ("History", {"fields": ("last_login", "created_at", "created_by", "updated_at", "updated_by")}),
     )
     add_fieldsets = (
-        (None, {"classes": ("wide",), "fields": ("email", "usable_password", "password1", "password2")}),
+        (None, {"classes": ("wide",), "fields": ("email", "username", "usable_password", "password1", "password2")}),
     )

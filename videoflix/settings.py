@@ -149,6 +149,7 @@ VIDEO_CONVERSION_TIMEOUT = env.int("VIDEO_CONVERSION_TIMEOUT", default=4 * 60 * 
 # --- Authentication ---------------------------------------------------------
 
 AUTH_USER_MODEL = "user.User"
+AUTHENTICATION_BACKENDS = ["user.backends.EmailOrUsernameBackend"]
 
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.Argon2PasswordHasher",

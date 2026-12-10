@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.response import Response
@@ -15,11 +16,17 @@ class UserRegisterView(PublicAPIView):
     def post(self, request):
         serializer = UserRegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email, password = serializer.validated_data["email"], serializer.validated_data["password"]
+        data = serializer.validated_data
 
-        user = User.objects.filter(email=email).first()
+        user = User.objects.filter(email=data["email"]).first()
         if user is None:
-            user = User.objects.create_user(email=email, password=password, is_active=False)
+            try:
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        email=data["email"], username=data["username"], password=data["password"], is_active=False
+                    )
+            except IntegrityError:
+                return Response({"username": ["This username is already taken."]}, status=status.HTTP_400_BAD_REQUEST)
         if not user.is_active:
             AccountEmail.send_verification(user)
         # Same answer for new and existing emails, so nobody can probe which emails are registered.

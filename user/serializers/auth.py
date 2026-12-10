@@ -4,20 +4,24 @@ from user.models import User
 from user.services.tokens import email_verification_token, get_user_from_uid, password_reset_token
 
 from .account import UserSerializer
-from .fields import EmailField, PasswordField, validate_new_password
+from .fields import EmailField, PasswordField, UsernameField, check_username_free, validate_new_password
 
 
 class UserRegisterSerializer(serializers.Serializer):
     email = EmailField()
+    username = UsernameField()
     password = PasswordField()
 
+    def validate_username(self, value):
+        return check_username_free(value)
+
     def validate(self, attrs):
-        validate_new_password(attrs["password"], User(email=attrs["email"]))
+        validate_new_password(attrs["password"], User(email=attrs["email"], username=attrs["username"]))
         return attrs
 
 
 class SessionLoginSerializer(serializers.Serializer):
-    email = EmailField()
+    login = serializers.CharField()
     password = PasswordField()
 
 
