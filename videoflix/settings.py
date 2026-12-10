@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "core",
     "user",
     "user_profile",
+    "category",
     "video",
     "series",
     "watchlist",
@@ -254,7 +255,7 @@ LOGGING = {
     },
     "root": {"handlers": ["console"], "level": "WARNING"},
     "loggers": {
-        app: {"level": env("LOG_LEVEL", default="INFO")} for app in ("core", "user", "user_profile", "video", "series", "watchlist", "playback", "contact", "videoflix")
+        app: {"level": env("LOG_LEVEL", default="INFO")} for app in ("core", "user", "user_profile", "category", "video", "series", "watchlist", "playback", "contact", "videoflix")
     },
 }
 

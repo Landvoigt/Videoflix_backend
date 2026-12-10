@@ -27,11 +27,12 @@ class BaseVideoAdmin(BaseAdmin):
 @admin.register(Film)
 class FilmAdmin(BaseVideoAdmin):
     list_display = ("title", "status", "age_rating", "release_year", "duration", "max_resolution", "created_at")
-    list_filter = ("status", "age_rating")
+    list_filter = ("status", "categories", "age_rating")
     fieldsets = (
-        (None, {"fields": ("title", "description", "age_rating", "release_year", "source_file", "thumbnail")}),
+        (None, {"fields": ("title", "description", "categories", "age_rating", "release_year", "source_file", "thumbnail")}),
         ("Conversion", {"fields": CONVERSION_FIELDS}),
     )
+    filter_horizontal = ("categories",)
 
     def get_queryset(self, request):
         return super().get_queryset(request).filter(series__isnull=True)

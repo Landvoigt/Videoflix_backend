@@ -17,7 +17,7 @@ class WatchlistView(ProfileScopedMixin, APIView):
         videos = (
             Video.objects.available()
             .filter(watchlist_entries__profile=self.get_profile(), watchlist_entries__active=True)
-            .select_related("series").order_by("-watchlist_entries__created_at")
+            .select_related("series").with_categories().order_by("-watchlist_entries__created_at")
         )
         return Response(with_absolute_urls(request, VideoSerializer(videos, many=True).data))
 

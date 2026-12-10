@@ -4,7 +4,9 @@ import shutil
 import django_rq
 from django.conf import settings
 from django.db import transaction
-from django.db.models.signals import post_delete, post_save
+from django.core.exceptions import ValidationError
+from django.db.models.signals import m2m_changed, post_delete, post_save
+from django.dispatch import receiver
 
 from core.cache import invalidate_catalog_cache
 
@@ -40,6 +42,18 @@ def delete_video_files(sender, instance, **kwargs):
 
 def invalidate_cache(sender, **kwargs):
     invalidate_catalog_cache()
+
+
+@receiver(m2m_changed, sender=Video.categories.through)
+def only_films_get_categories(sender, instance, action, reverse, pk_set, **kwargs):
+    if action != "pre_add":
+        return
+    if reverse:  # category.films.add(...)
+        has_episode = Video.objects.filter(pk__in=pk_set, series__isnull=False).exists()
+    else:  # video.categories.add(...)
+        has_episode = instance.is_episode
+    if has_episode:
+        raise ValidationError("Episodes can't have categories; categorise the series instead.")
 
 
 for video_class in VIDEO_CLASSES:

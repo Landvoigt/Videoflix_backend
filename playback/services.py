@@ -3,6 +3,7 @@ from datetime import datetime
 
 from django.db.models import Q
 
+from category.models import active_categories_prefetch
 from video.models import Video
 
 from .models import WatchProgress
@@ -26,10 +27,11 @@ class ContinueWatching:
             WatchProgress.objects.active()
             .filter(profile=self.profile, video__in=Video.objects.available())
             .select_related("video__series")
+            .prefetch_related(active_categories_prefetch("video__categories"))
             .order_by("-updated_at")
         )
         items, seen_series = [], set()
-        for entry in entries.iterator():
+        for entry in entries.iterator(chunk_size=50):
             item = self._item_for(entry, seen_series)
             if item is not None:
                 items.append(item)

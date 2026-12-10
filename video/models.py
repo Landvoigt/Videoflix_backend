@@ -6,6 +6,7 @@ from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
 
+from category.models import active_categories_prefetch
 from core.images import validate_image_content
 from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
 
@@ -18,11 +19,13 @@ class VideoQuerySet(BaseQuerySet):
         return self.filter(status=Video.Status.READY)
 
     def available(self):
-        """What the frontend may see: converted, active, and (for episodes) in an active series."""
         return self.ready().active().filter(Q(series__isnull=True) | Q(series__active=True))
 
     def movies(self):
         return self.filter(series__isnull=True)
+
+    def with_categories(self):
+        return self.prefetch_related(active_categories_prefetch())
 
     def in_episode_order(self):
         return self.order_by("season_number", "episode_number")
@@ -36,6 +39,9 @@ class Video(Content):
         FAILED = "failed", "Failed"
 
     series = models.ForeignKey("series.Series", null=True, blank=True, on_delete=models.PROTECT, related_name="episodes")
+    categories = models.ManyToManyField(
+        "category.Category", blank=True, related_name="films", help_text="Only for films, not for episodes."
+    )
     season_number = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
     episode_number = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
 
@@ -70,6 +76,8 @@ class Video(Content):
             raise ValidationError({"source_file": "Please upload a video file."})
         if self.series_id and (self.season_number is None or self.episode_number is None):
             raise ValidationError("An episode needs a season and an episode number.")
+        if self.series_id and self.pk and self.categories.exists():
+            raise ValidationError({"series": "Episodes can't have categories. Remove the categories first."})
         if not self.series_id and (self.season_number is not None or self.episode_number is not None):
             raise ValidationError({"series": "Season and episode numbers need a series."})
 

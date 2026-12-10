@@ -23,8 +23,9 @@ class EpisodeInline(admin.TabularInline):
 @admin.register(Series)
 class SeriesAdmin(BaseAdmin):
     list_display = ("title", "age_rating", "release_year", "created_at")
-    list_filter = ("age_rating",)
+    list_filter = ("categories", "age_rating")
     search_fields = ("title", "key")
     readonly_fields = ("key",)
-    fields = ("title", "description", "age_rating", "release_year", "thumbnail", "key")
+    fields = ("title", "description", "categories", "age_rating", "release_year", "thumbnail", "key")
+    filter_horizontal = ("categories",)
     inlines = [EpisodeInline]

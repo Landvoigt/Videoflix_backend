@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from category.serializers import CategoryKeysField
+
 from .media_links import sign_stream_url
 from .models import Video
 
@@ -11,6 +13,7 @@ class VideoSerializer(serializers.ModelSerializer):
     hls_url = serializers.CharField(read_only=True)
     thumbnail_url = serializers.CharField(read_only=True, allow_null=True)
     series = serializers.SlugRelatedField(slug_field="key", read_only=True)
+    categories = CategoryKeysField()
 
     class Meta:
         model = Video
@@ -20,6 +23,7 @@ class VideoSerializer(serializers.ModelSerializer):
             "description",
             "age_rating",
             "release_year",
+            "categories",
             "series",
             "season_number",
             "episode_number",

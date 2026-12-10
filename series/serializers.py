@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from category.serializers import CategoryKeysField
 from video.serializers import VideoSerializer
 
 from .models import Series
@@ -7,6 +8,7 @@ from .models import Series
 
 class SeriesSerializer(serializers.ModelSerializer):
     thumbnail_url = serializers.CharField(read_only=True, allow_null=True)
+    categories = CategoryKeysField()
     season_count = serializers.SerializerMethodField()
     episode_count = serializers.SerializerMethodField()
 
@@ -18,6 +20,7 @@ class SeriesSerializer(serializers.ModelSerializer):
             "description",
             "age_rating",
             "release_year",
+            "categories",
             "thumbnail_url",
             "season_count",
             "episode_count",

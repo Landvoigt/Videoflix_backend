@@ -12,6 +12,7 @@ urlpatterns = [
 
     path("api/", include("user.urls")),
     path("api/", include("user_profile.urls")),
+    path("api/", include("category.urls")),
     path("api/", include("video.urls")),
     path("api/", include("series.urls")),
     path("api/", include("watchlist.urls")),

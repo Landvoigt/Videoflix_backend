@@ -1,6 +1,7 @@
 from django.core.validators import FileExtensionValidator
 from django.db import models
 
+from category.models import active_categories_prefetch
 from core.images import validate_image_content
 from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
 from video.models import Video
@@ -8,18 +9,21 @@ from video.models import Video
 
 class SeriesQuerySet(BaseQuerySet):
     def available(self):
-        """Active series with at least one available episode, episodes prefetched in order."""
         episodes = Video.objects.available().select_related("series").in_episode_order()
         return (
             self.active()
             .filter(episodes__in=Video.objects.available())
             .distinct()
-            .prefetch_related(models.Prefetch("episodes", queryset=episodes, to_attr="_available_episodes"))
+            .prefetch_related(
+                models.Prefetch("episodes", queryset=episodes, to_attr="_available_episodes"),
+                active_categories_prefetch(),
+            )
         )
 
 
 class Series(Content):
     thumbnail = models.ImageField(upload_to="thumbnails/series", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content])
+    categories = models.ManyToManyField("category.Category", blank=True, related_name="series")
 
     objects = SeriesQuerySet.as_manager()
 
