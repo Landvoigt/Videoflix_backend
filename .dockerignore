@@ -1,0 +1,32 @@
+# Virtual environments
+.venv
+*/venv
+venv
+*/env
+env
+
+# Secrets: pass environment variables at runtime (env_file / --env-file)
+.env
+**/.env
+**/.env.*
+
+# Git & local tools
+.git
+.gitignore
+.claude
+.vscode
+.idea
+
+# Python cache & build artifacts
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+staticfiles
+
+# Local data & scripts
+media
+static
+insert.sql
+*.bak
+*.log
+*.bat
