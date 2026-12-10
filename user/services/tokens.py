@@ -9,7 +9,8 @@ class EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
     key_salt = "user.tokens.EmailVerificationTokenGenerator"
 
     def _make_hash_value(self, user, timestamp):
-        return f"{user.pk}{user.is_active}{user.email}{timestamp}"
+        # Becomes invalid once the email is verified, so a link works only once.
+        return f"{user.pk}{user.email_verified_at}{user.email}{timestamp}"
 
 
 email_verification_token = EmailVerificationTokenGenerator()

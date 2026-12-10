@@ -133,9 +133,10 @@ CACHES = {
 }
 
 # Background jobs (video conversion, emails). Start a worker with:
-#   Windows: python manage.py rqworker --worker-class rq.worker.SimpleWorker default
-#   macOS:   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker default
-#   Linux:   python manage.py rqworker default
+#   Windows: python manage.py rqworker --worker-class rq.worker.SimpleWorker --with-scheduler default
+#   macOS:   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python manage.py rqworker --with-scheduler default
+#   Linux:   python manage.py rqworker --with-scheduler default
+# --with-scheduler is needed for the delayed retries of failed emails.
 RQ_QUEUES = {
     "default": {
         "URL": f"{REDIS_URL}/0",
@@ -206,6 +207,9 @@ REST_FRAMEWORK = {
         "email": "5/hour",
         "contact": "5/hour",
     },
+    # Behind nginx every request comes from nginx; the client IP is taken from X-Forwarded-For.
+    # Must match the number of proxies in front of Django, otherwise clients can fake their IP.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=0 if DEBUG else 1),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 

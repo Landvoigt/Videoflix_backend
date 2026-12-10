@@ -1,10 +1,12 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from django.contrib import admin
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 
 from core.cache import MOVIE_LIST_CACHE_KEY
+from core.models import validate_not_in_future
 from playback.models import WatchProgress
 from series.models import Series
 from user_profile.models import Profile
@@ -12,6 +14,20 @@ from video.models import Episode, Film, Video
 from watchlist.models import WatchlistEntry
 
 PROFILES_URL = "/api/profiles/"
+
+PROTECTED_URLS = [
+    "/api/user/account/",
+    "/api/user/account/password/",
+    "/api/profiles/",
+    "/api/profiles/1/watchlist/",
+    "/api/profiles/1/continue-watching/",
+    "/api/profiles/1/progress/some-video/",
+    "/api/videos/",
+    "/api/videos/some-video/",
+    "/api/series/",
+    "/api/series/some-series/",
+    "/api/categories/",
+]
 
 
 def make_video(title="Movie", **kwargs):
@@ -119,3 +135,15 @@ class TestInactiveIsHidden:
             assert {"activate", "deactivate"} <= set(model_admin.get_actions(request)), model
             assert "active" in model_admin.get_list_filter(request), model
             assert "active" in model_admin.get_list_display(request), model
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", PROTECTED_URLS)
+def test_every_api_endpoint_needs_a_login(api_client, url):
+    assert api_client.get(url).status_code == 401
+
+
+def test_release_year_must_not_be_in_the_future():
+    validate_not_in_future(date.today().year)
+    with pytest.raises(ValidationError):
+        validate_not_in_future(date.today().year + 1)

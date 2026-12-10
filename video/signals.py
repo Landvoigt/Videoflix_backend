@@ -9,6 +9,7 @@ from django.db.models.signals import m2m_changed, post_delete, post_save
 from django.dispatch import receiver
 
 from core.cache import invalidate_catalog_cache
+from core.models import delete_file_on_commit
 
 from .models import Episode, Film, Video
 from .tasks import convert_video, generate_thumbnail
@@ -35,9 +36,10 @@ def enqueue_conversion(video_id):
 def delete_video_files(sender, instance, **kwargs):
     for field in (instance.source_file, instance.thumbnail):
         if field:
-            field.storage.delete(field.name)
+            delete_file_on_commit(field.storage, field.name)
     if instance.key:
-        shutil.rmtree(instance.hls_dir, ignore_errors=True)
+        hls_dir = instance.hls_dir
+        transaction.on_commit(lambda: shutil.rmtree(hls_dir, ignore_errors=True))
 
 
 def invalidate_cache(sender, **kwargs):

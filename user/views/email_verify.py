@@ -12,7 +12,5 @@ class EmailVerifyView(PublicAPIView):
     def post(self, request):
         serializer = EmailVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.validated_data["user"]
-        user.is_active = True
-        user.save(update_fields=["is_active"])
+        serializer.validated_data["user"].verify_email()
         return Response({"detail": "Your email address is confirmed. You can log in now."})

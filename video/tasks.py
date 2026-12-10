@@ -81,16 +81,19 @@ def convert_video(video_id):
     except Exception:
         logger.exception("Conversion of video %s failed", video_id)
         shutil.rmtree(work_dir, ignore_errors=True)
-        Video.objects.filter(pk=video_id).update(status=Video.Status.FAILED)
+        Video.objects.filter(pk=video_id, source_file=video.source_file.name).update(status=Video.Status.FAILED)
         raise
 
     source_name, storage = video.source_file.name, video.source_file.storage
-    Video.objects.filter(pk=video_id).update(
+    updated = Video.objects.filter(pk=video_id, source_file=source_name).update(
         status=Video.Status.READY,
         duration=timedelta(seconds=round(info.duration)),
         max_resolution=outputs[-1].rendition.box_height,
         source_file="",
     )
+    if not updated:
+        logger.info("Video %s got a new file during the conversion; leaving it to the next job", video_id)
+        return
     invalidate_catalog_cache()
     logger.info("Video %s converted (%s)", video_id, ", ".join(o.rendition.name for o in outputs))
     delete_source(storage, source_name)
@@ -137,20 +140,33 @@ def run(cmd):
 def probe(source: Path) -> SourceInfo:
     output = run([
         "ffprobe", "-v", "error",
-        "-show_entries", "stream=codec_type,width,height:format=duration",
+        "-show_entries", "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration",
         "-of", "json", str(source),
     ])
-    data = json.loads(output)
+    return parse_probe(json.loads(output))
+
+
+def parse_probe(data: dict) -> SourceInfo:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     if video is None:
         raise RuntimeError("The file has no video stream.")
+    width, height = int(video["width"]), int(video["height"])
+    if rotation(video) % 180 == 90:
+        width, height = height, width
     return SourceInfo(
-        width=int(video["width"]),
-        height=int(video["height"]),
-        duration=float(data["format"]["duration"]),
+        width=width,
+        height=height,
+        duration=float(data.get("format", {}).get("duration") or 0),
         has_audio=any(s.get("codec_type") == "audio" for s in streams),
     )
+
+
+def rotation(stream: dict) -> int:
+    angle = stream.get("tags", {}).get("rotate")
+    if angle is None:
+        angle = next((d["rotation"] for d in stream.get("side_data_list", []) if "rotation" in d), 0)
+    return abs(int(float(angle)))
 
 
 def even(value: float) -> int:

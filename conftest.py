@@ -1,6 +1,7 @@
 import django_rq
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 
@@ -18,7 +19,7 @@ def isolated_cache(settings):
 def run_jobs_inline(monkeypatch):
     """Background jobs run immediately in tests, without Redis or a worker."""
 
-    def enqueue(func, *args, job_timeout=None, **kwargs):
+    def enqueue(func, *args, job_timeout=None, retry=None, **kwargs):
         return func(*args, **kwargs)
 
     monkeypatch.setattr(django_rq, "enqueue", enqueue)
@@ -37,7 +38,9 @@ def api_client():
 
 @pytest.fixture
 def user(db, django_user_model):
-    return django_user_model.objects.create_user(email="viewer@example.com", username="viewer", password=PASSWORD)
+    return django_user_model.objects.create_user(
+        email="viewer@example.com", username="viewer", password=PASSWORD, email_verified_at=timezone.now()
+    )
 
 
 @pytest.fixture

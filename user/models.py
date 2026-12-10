@@ -3,6 +3,7 @@ import re
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from core.models import BaseModel
 
@@ -55,6 +56,7 @@ class UserManager(BaseUserManager):
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
         extra_fields.setdefault("is_active", True)
+        extra_fields.setdefault("email_verified_at", timezone.now())
         if not extra_fields["is_staff"] or not extra_fields["is_superuser"]:
             raise ValueError("A superuser needs is_staff=True and is_superuser=True.")
         return self._create_user(email, password, **extra_fields)
@@ -65,6 +67,7 @@ class User(BaseModel, AbstractUser):
     date_joined = None
     active = None
     email = models.EmailField("email address", unique=True)
+    email_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
@@ -78,6 +81,15 @@ class User(BaseModel, AbstractUser):
 
     def __str__(self):
         return self.email
+
+    @property
+    def is_email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
+    def verify_email(self):
+        self.email_verified_at = timezone.now()
+        self.is_active = True
+        self.save(update_fields=["email_verified_at", "is_active"])
 
     def save(self, *args, **kwargs):
         self.email = UserManager.normalize_email(self.email)

@@ -12,6 +12,6 @@ urlpatterns = [
     path("auth/logout/", views.SessionLogoutView.as_view(), name="session-logout"),
     path("auth/password-reset/", views.PasswordResetView.as_view(), name="password-reset"),
     path("auth/password-reset/confirm/", views.PasswordResetConfirmView.as_view(), name="password-reset-confirm"),
-    path("user/me/", views.UserAccountView.as_view(), name="user-account"),
-    path("user/me/password/", views.PasswordChangeView.as_view(), name="password-change"),
+    path("user/account/", views.UserAccountView.as_view(), name="user-account"),
+    path("user/account/password/", views.PasswordChangeView.as_view(), name="password-change"),
 ]

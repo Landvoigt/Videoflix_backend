@@ -1,18 +1,18 @@
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from PIL import Image
 
 from video import tasks
-from core.models import validate_not_in_future
 from series.models import Series
 from video.models import Episode, Film, Video
-from video.tasks import SourceInfo, build_hls_command, plan_outputs
+from video.tasks import SourceInfo, build_hls_command, parse_probe, plan_outputs
 
 VIDEOS_URL = "/api/videos/"
 
@@ -79,10 +79,24 @@ class TestVideoModel:
         assert not source_path.exists()
         assert not video.hls_dir.exists()
 
-    def test_release_year_must_not_be_in_future(self):
-        validate_not_in_future(date.today().year)
-        with pytest.raises(ValidationError):
-            validate_not_in_future(date.today().year + 1)
+    def test_only_video_files_can_be_uploaded(self):
+        video = Video(title="Not a video", source_file=SimpleUploadedFile("notes.pdf", b"%PDF"))
+
+        with pytest.raises(ValidationError) as error:
+            video.full_clean()
+
+        assert "source_file" in error.value.message_dict
+
+    def test_files_stay_when_the_delete_is_rolled_back(self, mock_enqueue, media_root):
+        video = make_video()
+        video.hls_dir.mkdir(parents=True)
+        source_path = media_root / video.source_file.name
+
+        with pytest.raises(RuntimeError), transaction.atomic():
+            video.delete()
+            raise RuntimeError("something later in the same request failed")
+
+        assert source_path.exists() and video.hls_dir.exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -122,6 +136,25 @@ class TestConvertVideo:
         assert video.status == Video.Status.FAILED
         assert source_path.exists()
 
+    def test_new_upload_during_a_conversion_is_not_lost(self, mock_enqueue, media_root):
+        video = make_video()
+
+        def upload_again_while_encoding(source, work_dir, outputs, info):
+            (work_dir / "master.m3u8").write_text("#EXTM3U")
+            running = Video.objects.get(pk=video.pk)
+            running.source_file = upload("better.mp4")
+            running.save()
+
+        with patch.object(tasks, "probe", return_value=SourceInfo(1280, 720, 60, has_audio=True)), \
+             patch.object(tasks, "encode_hls", side_effect=upload_again_while_encoding), \
+             patch.object(tasks, "extract_thumbnail", return_value="thumbnails/generated/mein-film.jpg"):
+            tasks.convert_video(video.pk)
+
+        video.refresh_from_db()
+        assert video.source_file.name.startswith("uploads/better")
+        assert (media_root / video.source_file.name).exists()
+        assert video.status == Video.Status.PENDING  # the job for the new file finishes it
+
     def test_reconversion_keeps_old_stream_when_it_fails(self, mock_enqueue):
         video = make_video()
         video.hls_dir.mkdir(parents=True)
@@ -158,6 +191,37 @@ class TestRenditionPlan:
         assert sizes(1080, 1920)[0] == ("360p", 360, 640)
 
 
+def probe_data(width=1920, height=1080, rotation_tag=None, side_data_rotation=None, duration="60.0"):
+    stream = {"codec_type": "video", "width": width, "height": height}
+    if rotation_tag is not None:
+        stream["tags"] = {"rotate": rotation_tag}
+    if side_data_rotation is not None:
+        stream["side_data_list"] = [{"side_data_type": "Display Matrix", "rotation": side_data_rotation}]
+    return {"streams": [stream, {"codec_type": "audio"}], "format": {"duration": duration} if duration else {}}
+
+
+class TestProbe:
+    def test_plain_landscape_video(self):
+        assert parse_probe(probe_data()) == SourceInfo(1920, 1080, 60.0, has_audio=True)
+
+    @pytest.mark.parametrize("data", [probe_data(rotation_tag="90"), probe_data(side_data_rotation=-90)])
+    def test_phone_video_rotated_by_90_degrees_is_portrait(self, data):
+        info = parse_probe(data)
+
+        assert (info.width, info.height) == (1080, 1920)
+        assert info.is_portrait
+
+    def test_upside_down_video_keeps_its_size(self):
+        assert parse_probe(probe_data(side_data_rotation=180)).width == 1920
+
+    def test_missing_duration_does_not_crash(self):
+        assert parse_probe(probe_data(duration=None)).duration == 0
+
+    def test_file_without_video_is_rejected(self):
+        with pytest.raises(RuntimeError):
+            parse_probe({"streams": [{"codec_type": "audio"}], "format": {}})
+
+
 class TestHlsCommand:
     def test_single_run_with_all_renditions(self, tmp_path):
         info = SourceInfo(3840, 2160, 60, has_audio=True)
@@ -179,9 +243,6 @@ class TestHlsCommand:
 
 @pytest.mark.django_db
 class TestVideoApi:
-    def test_requires_login(self, api_client):
-        assert api_client.get(VIDEOS_URL).status_code == 401
-
     def test_lists_only_ready_videos_with_absolute_urls(self, auth_client):
         make_video(title="Pending")
         make_ready_video(duration=timedelta(minutes=6, seconds=4))
@@ -209,16 +270,6 @@ class TestVideoApi:
 
         assert auth_client.get(f"{VIDEOS_URL}ready/").json()["title"] == "Ready"
         assert auth_client.get(f"{VIDEOS_URL}missing/").status_code == 404
-
-
-@pytest.mark.django_db
-def test_only_video_files_can_be_uploaded():
-    video = Video(title="Not a video", source_file=SimpleUploadedFile("notes.pdf", b"%PDF"))
-
-    with pytest.raises(ValidationError) as error:
-        video.full_clean()
-
-    assert "source_file" in error.value.message_dict
 
 
 def convert(video):

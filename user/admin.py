@@ -47,13 +47,13 @@ class UserAdmin(BaseUserAdmin):
     list_display = ("email", "username", "first_name", "last_name", "is_active", "is_staff", "created_at", "last_login")
     list_filter = ("is_active", "is_staff", "is_superuser")
     search_fields = ("email", "username", "first_name", "last_name")
-    readonly_fields = ("last_login", "created_at", "updated_at", "created_by", "updated_by")
+    readonly_fields = ("email_verified_at", "last_login", "created_at", "updated_at", "created_by", "updated_by")
 
     fieldsets = (
         (None, {"fields": ("email", "username", "password")}),
         ("Personal info", {"fields": ("first_name", "last_name")}),
         ("Permissions", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
-        ("History", {"fields": ("last_login", "created_at", "created_by", "updated_at", "updated_by")}),
+        ("History", {"fields": ("email_verified_at", "last_login", "created_at", "created_by", "updated_at", "updated_by")}),
     )
     add_fieldsets = (
         (None, {"classes": ("wide",), "fields": ("email", "username", "usable_password", "password1", "password2")}),

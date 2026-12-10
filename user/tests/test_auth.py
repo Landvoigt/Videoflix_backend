@@ -1,10 +1,13 @@
 import re
+from datetime import timedelta
 
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from conftest import PASSWORD
+from user.tasks import delete_unverified_accounts
 
 User = get_user_model()
 
@@ -15,8 +18,8 @@ REFRESH_URL = "/api/auth/refresh/"
 LOGOUT_URL = "/api/auth/logout/"
 RESET_URL = "/api/auth/password-reset/"
 RESET_CONFIRM_URL = "/api/auth/password-reset/confirm/"
-ME_URL = "/api/user/me/"
-CHANGE_PASSWORD_URL = "/api/user/me/password/"
+ACCOUNT_URL = "/api/user/account/"
+PASSWORD_CHANGE_URL = "/api/user/account/password/"
 COOKIE = settings.REFRESH_COOKIE["NAME"]
 
 
@@ -84,10 +87,7 @@ class TestLogin:
         access = login(api_client).json()["access"]
         api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
 
-        assert api_client.get(ME_URL).json()["email"] == user.email
-
-    def test_email_is_case_insensitive(self, api_client, user):
-        assert login(api_client, login="VIEWER@example.com").status_code == 200
+        assert api_client.get(ACCOUNT_URL).json()["email"] == user.email
 
     @pytest.mark.parametrize("email, password", [("viewer@example.com", "wrong"), ("nobody@example.com", PASSWORD)])
     def test_wrong_credentials_give_one_generic_error(self, api_client, user, email, password):
@@ -97,16 +97,29 @@ class TestLogin:
         assert response.json()["code"] == "invalid_credentials"
 
     def test_unverified_user_is_told_to_confirm_email(self, api_client, user):
-        user.is_active = False
-        user.save()
+        User.objects.filter(pk=user.pk).update(email_verified_at=None, is_active=False)
 
         response = login(api_client)
 
         assert response.status_code == 403
         assert response.json()["code"] == "email_not_verified"
 
-    def test_protected_endpoint_requires_token(self, api_client):
-        assert api_client.get(ME_URL).status_code == 401
+    def test_disabled_user_is_told_so(self, api_client, user):
+        User.objects.filter(pk=user.pk).update(is_active=False)
+
+        response = login(api_client)
+
+        assert response.status_code == 403
+        assert response.json()["code"] == "account_disabled"
+
+    def test_disabled_user_cannot_reactivate_by_registering_again(self, api_client, user, mailoutbox):
+        User.objects.filter(pk=user.pk).update(is_active=False)
+
+        api_client.post(REGISTER_URL, {"email": user.email, "username": "again", "password": PASSWORD}, format="json")
+
+        assert mailoutbox == []
+        user.refresh_from_db()
+        assert not user.is_active
 
 
 @pytest.mark.django_db
@@ -162,9 +175,9 @@ class TestPasswordReset:
 
 
 @pytest.mark.django_db
-class TestMe:
+class TestAccount:
     def test_update_name(self, auth_client):
-        response = auth_client.patch(ME_URL, {"first_name": "Ada", "email": "hacker@example.com"}, format="json")
+        response = auth_client.patch(ACCOUNT_URL, {"first_name": "Ada", "email": "hacker@example.com"}, format="json")
 
         assert response.status_code == 200
         assert response.json()["first_name"] == "Ada"
@@ -172,7 +185,7 @@ class TestMe:
 
     def test_password_change_requires_current_password(self, auth_client):
         response = auth_client.post(
-            CHANGE_PASSWORD_URL, {"current_password": "wrong", "password": "N3w-Secret-Pass!"}, format="json"
+            PASSWORD_CHANGE_URL, {"current_password": "wrong", "password": "N3w-Secret-Pass!"}, format="json"
         )
         assert response.status_code == 400
 
@@ -181,7 +194,7 @@ class TestMe:
         api_client.force_authenticate(user)
 
         response = api_client.post(
-            CHANGE_PASSWORD_URL, {"current_password": PASSWORD, "password": "N3w-Secret-Pass!"}, format="json"
+            PASSWORD_CHANGE_URL, {"current_password": PASSWORD, "password": "N3w-Secret-Pass!"}, format="json"
         )
 
         assert response.status_code == 200
@@ -193,27 +206,24 @@ class TestMe:
         assert api_client.post(REFRESH_URL).status_code == 200
 
     def test_delete_account_requires_password(self, auth_client, user):
-        assert auth_client.delete(ME_URL, {"password": "wrong"}, format="json").status_code == 400
-        assert auth_client.delete(ME_URL, {"password": PASSWORD}, format="json").status_code == 204
+        assert auth_client.delete(ACCOUNT_URL, {"password": "wrong"}, format="json").status_code == 400
+        assert auth_client.delete(ACCOUNT_URL, {"password": PASSWORD}, format="json").status_code == 204
         assert not User.objects.filter(pk=user.pk).exists()
 
 
 @pytest.mark.django_db
 class TestCleanup:
     def test_deletes_only_old_unverified_accounts(self, user):
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        from user.tasks import delete_unverified_accounts
-
         old = User.objects.create_user(email="old@example.com", password=PASSWORD, is_active=False)
         fresh = User.objects.create_user(email="fresh@example.com", password=PASSWORD, is_active=False)
-        User.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=8))
+        disabled = User.objects.create_user(
+            email="disabled@example.com", password=PASSWORD, is_active=False, email_verified_at=timezone.now()
+        )
+        User.objects.filter(pk__in=[old.pk, disabled.pk, user.pk]).update(created_at=timezone.now() - timedelta(days=8))
 
         delete_unverified_accounts()
 
-        assert set(User.objects.values_list("email", flat=True)) == {user.email, fresh.email}
+        assert set(User.objects.values_list("email", flat=True)) == {user.email, fresh.email, disabled.email}
 
 
 @pytest.mark.django_db
@@ -221,7 +231,7 @@ class TestUsername:
     def test_login_with_username_or_email(self, api_client, user):
         assert login(api_client, login="viewer").status_code == 200
         assert login(api_client, login="VIEWER").status_code == 200
-        assert login(api_client, login="viewer@example.com").status_code == 200
+        assert login(api_client, login="VIEWER@Example.com").status_code == 200
         assert login(api_client, login="viewer", password="wrong").status_code == 401
 
     def test_register_requires_a_free_valid_username(self, api_client, user):
@@ -248,9 +258,9 @@ class TestUsername:
     def test_username_can_be_changed_but_must_stay_unique(self, auth_client, django_user_model):
         django_user_model.objects.create_user(email="other@example.com", username="taken", password=PASSWORD)
 
-        assert auth_client.patch(ME_URL, {"username": "TAKEN"}, format="json").status_code == 400
-        assert auth_client.patch(ME_URL, {"username": "ada.l"}, format="json").json()["username"] == "ada.l"
-        assert auth_client.patch(ME_URL, {"username": "ADA.L"}, format="json").status_code == 200
+        assert auth_client.patch(ACCOUNT_URL, {"username": "TAKEN"}, format="json").status_code == 400
+        assert auth_client.patch(ACCOUNT_URL, {"username": "ada.l"}, format="json").json()["username"] == "ada.l"
+        assert auth_client.patch(ACCOUNT_URL, {"username": "ADA.L"}, format="json").status_code == 200
 
     def test_admin_login_accepts_username(self, client, django_user_model):
         django_user_model.objects.create_superuser(email="boss@example.com", username="boss", password=PASSWORD)

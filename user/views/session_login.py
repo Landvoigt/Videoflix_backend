@@ -23,9 +23,14 @@ class SessionLoginView(PublicAPIView):
             return self.invalid_credentials()
         if not user.check_password(password):
             return self.invalid_credentials()
-        if not user.is_active:
+        if not user.is_email_verified:
             return Response(
                 {"detail": "Please confirm your email address first.", "code": "email_not_verified"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not user.is_active:
+            return Response(
+                {"detail": "This account has been disabled.", "code": "account_disabled"},
                 status=status.HTTP_403_FORBIDDEN,
             )
         return Session.start(user)

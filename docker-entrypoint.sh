@@ -12,7 +12,7 @@ case "$1" in
       --access-logfile -
     ;;
   worker)
-    exec python manage.py rqworker default
+    exec python manage.py rqworker default --with-scheduler
     ;;
   cron)
     exec python manage.py rqcron videoflix.cron

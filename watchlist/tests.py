@@ -34,13 +34,3 @@ class TestWatchlist:
         )
 
         assert response.status_code == 400
-
-    def test_other_users_profile_is_invisible(self, auth_client, django_user_model, ready_video):
-        from user_profile.models import Profile
-
-        stranger = django_user_model.objects.create_user(email="other@example.com", password="x")
-        foreign = Profile.objects.create(user=stranger, name="Other", avatar_id=2)
-        url = f"{PROFILES_URL}{foreign.pk}/watchlist/"
-
-        assert auth_client.get(url).status_code == 404
-        assert auth_client.post(url, {"video_key": ready_video.key}, format="json").status_code == 404

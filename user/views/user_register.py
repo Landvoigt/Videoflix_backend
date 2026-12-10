@@ -27,7 +27,7 @@ class UserRegisterView(PublicAPIView):
                     )
             except IntegrityError:
                 return Response({"username": ["This username is already taken."]}, status=status.HTTP_400_BAD_REQUEST)
-        if not user.is_active:
+        if not user.is_email_verified:
             AccountEmail.send_verification(user)
         # Same answer for new and existing emails, so nobody can probe which emails are registered.
         return Response(

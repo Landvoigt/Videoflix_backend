@@ -2,7 +2,7 @@ from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils.text import slugify
 
 from core.images import shrink_image
@@ -25,6 +25,10 @@ def unique_key(model, base, pk=None):
         key = f"{base}-{counter}"
         counter += 1
     return key
+
+
+def delete_file_on_commit(storage, name):
+    transaction.on_commit(lambda: storage.delete(name))
 
 
 class AgeRating(models.IntegerChoices):
@@ -60,9 +64,10 @@ class Content(BaseModel):
         self._remember_files()
 
     def _remember_files(self):
+        deferred = self.get_deferred_fields()  # reading those would cost one query per object
         self._saved_files = {
             field: file.name if file._committed else ""
-            for field, file in ((field, getattr(self, field)) for field in self.file_fields)
+            for field, file in ((field, getattr(self, field)) for field in self.file_fields if field not in deferred)
         }
 
     def _shrink_new_thumbnail(self, changed):
@@ -78,7 +83,7 @@ class Content(BaseModel):
         for field in fields:
             old_name = self._saved_files[field]
             if old_name:
-                getattr(self, field).storage.delete(old_name)
+                delete_file_on_commit(getattr(self, field).storage, old_name)
         self._remember_files()
 
     @property

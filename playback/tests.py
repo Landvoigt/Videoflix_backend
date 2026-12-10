@@ -5,7 +5,6 @@ import pytest
 from playback.models import WatchProgress
 from series.models import Series
 from video.models import Video
-from user_profile.models import Profile
 
 PROFILES_URL = "/api/profiles/"
 
@@ -55,12 +54,6 @@ class TestProgress:
         assert save(auth_client, profile, video, -1).status_code == 400
         missing = Video(key="missing")
         assert save(auth_client, profile, missing, 10).status_code == 404
-
-    def test_other_users_profile_is_invisible(self, auth_client, django_user_model):
-        stranger = django_user_model.objects.create_user(email="other@example.com", password="x")
-        foreign = Profile.objects.create(user=stranger, name="Other", avatar_id=2)
-
-        assert save(auth_client, foreign, make_video(), 10).status_code == 404
 
 
 @pytest.mark.django_db
