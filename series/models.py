@@ -1,0 +1,47 @@
+from django.core.validators import FileExtensionValidator
+from django.db import models
+
+from core.images import validate_image_content
+from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
+from video.models import Video
+
+
+class SeriesQuerySet(BaseQuerySet):
+    def available(self):
+        """Active series with at least one available episode, episodes prefetched in order."""
+        episodes = Video.objects.available().select_related("series").in_episode_order()
+        return (
+            self.active()
+            .filter(episodes__in=Video.objects.available())
+            .distinct()
+            .prefetch_related(models.Prefetch("episodes", queryset=episodes, to_attr="_available_episodes"))
+        )
+
+
+class Series(Content):
+    thumbnail = models.ImageField(upload_to="thumbnails/series", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content])
+
+    objects = SeriesQuerySet.as_manager()
+
+    class Meta(Content.Meta):
+        verbose_name_plural = "series"
+
+    def save(self, *args, **kwargs):
+        if not self.key:
+            self.key = unique_key(Series, self.title, self.pk)
+        changed = self._changed_files()
+        self._shrink_new_thumbnail(changed)
+        super().save(*args, **kwargs)
+        self._delete_replaced_files(changed)
+
+    @property
+    def available_episodes(self):
+        if not hasattr(self, "_available_episodes"):
+            self._available_episodes = list(self.episodes.available().select_related("series").in_episode_order())
+        return self._available_episodes
+
+    @property
+    def thumbnail_url(self) -> str | None:
+        if self.thumbnail:
+            return self.thumbnail.url
+        return next((episode.thumbnail_url for episode in self.available_episodes if episode.thumbnail), None)

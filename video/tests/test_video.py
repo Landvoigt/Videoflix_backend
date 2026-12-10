@@ -9,7 +9,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
 from video import tasks
-from video.models import Video, validate_not_in_future
+from core.models import validate_not_in_future
+from series.models import Series
+from video.models import Episode, Film, Video
 from video.tasks import SourceInfo, build_hls_command, plan_outputs
 
 VIDEOS_URL = "/api/videos/"
@@ -305,3 +307,43 @@ class TestThumbnails:
         video = make_video(thumbnail=original)
 
         assert (media_root / video.thumbnail.name).read_bytes() == original.file.getvalue()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upload_through_film_proxy_is_converted(mock_enqueue):
+    film = Film.objects.create(title="Proxy Upload", source_file=upload())
+
+    mock_enqueue.assert_called_once_with(film.pk)
+
+
+@pytest.mark.django_db
+class TestAdmin:
+    def test_films_and_episodes_are_listed_separately(self, admin_client):
+        series = Series.objects.create(title="Show")
+        make_ready_video(title="A Film")
+        make_ready_video(title="Pilot", series=series, season_number=1, episode_number=1)
+
+        films = admin_client.get("/admin/video/film/").content.decode()
+        episodes = admin_client.get("/admin/video/episode/").content.decode()
+
+        assert "A Film" in films and "Pilot" not in films
+        assert "Pilot" in episodes and "A Film" not in episodes
+
+    def test_episode_form_requires_series_and_numbers(self, admin_client):
+        response = admin_client.post("/admin/video/episode/add/", {"title": "Lonely"})
+
+        errors = response.context["adminform"].form.errors
+        assert {"series", "season_number", "episode_number"} <= set(errors)
+        assert not Episode.objects.exists()
+
+    def test_menu_shows_films_and_episodes_but_not_raw_videos(self, admin_client):
+        page = admin_client.get("/admin/").content.decode()
+
+        assert "/admin/video/film/" in page and "/admin/video/episode/" in page
+        assert "/admin/video/video/" not in page
+
+    def test_series_page_lists_its_episodes(self, admin_client):
+        series = Series.objects.create(title="Show")
+        make_ready_video(title="Pilot", series=series, season_number=1, episode_number=1)
+
+        assert "Pilot" in admin_client.get(f"/admin/series/series/{series.pk}/change/").content.decode()

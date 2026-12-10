@@ -3,8 +3,10 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets
 from rest_framework.response import Response
 
-from .models import MOVIE_LIST_CACHE_KEY, SERIES_LIST_CACHE_KEY, Series, Video
-from .serializers import SeriesDetailSerializer, SeriesSerializer, VideoSerializer, with_absolute_urls
+from core.cache import MOVIE_LIST_CACHE_KEY
+
+from .models import Video
+from .serializers import VideoSerializer, with_absolute_urls
 
 
 LIST_CACHE_TIMEOUT = 60 * 60
@@ -31,14 +33,5 @@ class VideoViewSet(CachedListMixin, viewsets.ReadOnlyModelViewSet):
     list_cache_key = MOVIE_LIST_CACHE_KEY
 
     def get_queryset(self):
-        videos = Video.objects.ready().select_related("series")
+        videos = Video.objects.available().select_related("series")
         return videos.movies() if self.action == "list" else videos
-
-
-class SeriesViewSet(CachedListMixin, viewsets.ReadOnlyModelViewSet):
-    lookup_field = "key"
-    list_cache_key = SERIES_LIST_CACHE_KEY
-    queryset = Series.objects.with_ready_episodes()
-
-    def get_serializer_class(self):
-        return SeriesDetailSerializer if self.action == "retrieve" else SeriesSerializer

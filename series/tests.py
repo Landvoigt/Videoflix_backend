@@ -4,7 +4,8 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 
-from video.models import Series, Video
+from series.models import Series
+from video.models import Video
 
 SERIES_URL = "/api/series/"
 VIDEOS_URL = "/api/videos/"
@@ -52,18 +53,17 @@ class TestSeriesApi:
 
         assert [(s["key"], s["season_count"], s["episode_count"]) for s in response] == [("dark-waters", 2, 2)]
 
-    def test_detail_groups_episodes_by_season(self, auth_client, series):
+    def test_detail_lists_episodes_in_order(self, auth_client, series, django_assert_max_num_queries):
         make_episode(series, 2, 1)
         make_episode(series, 1, 2)
         make_episode(series, 1, 1)
 
-        response = auth_client.get(f"{SERIES_URL}{series.key}/").json()
+        with django_assert_max_num_queries(3):
+            response = auth_client.get(f"{SERIES_URL}{series.key}/").json()
 
-        assert [(s["number"], [e["episode_number"] for e in s["episodes"]]) for s in response["seasons"]] == [
-            (1, [1, 2]),
-            (2, [1]),
-        ]
-        assert response["seasons"][0]["episodes"][0]["hls_url"].endswith("/hls/dark-waters-s01e01/master.m3u8")
+        assert [(e["season_number"], e["episode_number"]) for e in response["episodes"]] == [(1, 1), (1, 2), (2, 1)]
+        assert response["episodes"][0]["series"] == "dark-waters"
+        assert response["episodes"][0]["hls_url"].endswith("/hls/dark-waters-s01e01/master.m3u8")
 
     def test_episodes_are_not_in_the_movie_list_but_playable_by_key(self, auth_client, series):
         episode = make_episode(series, 1, 1)

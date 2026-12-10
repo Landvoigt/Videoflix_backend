@@ -1,107 +1,25 @@
-from datetime import date
 from pathlib import Path
 
 from django.conf import settings
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
-from django.utils.text import slugify
 
-from .images import shrink_image, validate_image_content
+from core.images import validate_image_content
+from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
 
 
-MOVIE_LIST_CACHE_KEY = "video:list"
-SERIES_LIST_CACHE_KEY = "series:list"
 VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
-IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp"]
 
 
-def invalidate_catalog_cache():
-    cache.delete_many([MOVIE_LIST_CACHE_KEY, SERIES_LIST_CACHE_KEY])
-
-
-def validate_not_in_future(year):
-    if year > date.today().year:
-        raise ValidationError("The release year can't be in the future.")
-
-
-def unique_key(model, base, pk=None):
-    base = slugify(base)[:90] or model._meta.model_name
-    key, counter = base, 2
-    while model.objects.filter(key=key).exclude(pk=pk).exists():
-        key = f"{base}-{counter}"
-        counter += 1
-    return key
-
-
-class AgeRating(models.IntegerChoices):
-    ALL = 0, "All ages"
-    AGE_6 = 6, "6+"
-    AGE_12 = 12, "12+"
-    AGE_16 = 16, "16+"
-    AGE_18 = 18, "18+"
-
-
-class CatalogEntry(models.Model):
-    title = models.CharField(max_length=120)
-    description = models.TextField(blank=True)
-    age_rating = models.PositiveSmallIntegerField(choices=AgeRating, default=AgeRating.ALL)
-    release_year = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(1888), validate_not_in_future]
-    )
-    key = models.SlugField(max_length=100, unique=True, editable=False)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    file_fields: tuple[str, ...] = ("thumbnail",)
-
-    class Meta:
-        abstract = True
-        ordering = ["-created_at"]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._remember_files()
-
-    def __str__(self):
-        return self.title
-
-    def refresh_from_db(self, *args, **kwargs):
-        super().refresh_from_db(*args, **kwargs)
-        self._remember_files()
-
-    def _remember_files(self):
-        self._saved_files = {
-            field: file.name if file._committed else ""
-            for field, file in ((field, getattr(self, field)) for field in self.file_fields)
-        }
-
-    def _shrink_new_thumbnail(self, changed):
-        if "thumbnail" in changed and self.thumbnail and not self.thumbnail._committed:
-            smaller = shrink_image(self.thumbnail.file)
-            if smaller is not None:
-                self.thumbnail.save(self.thumbnail.name, smaller, save=False)
-
-    def _changed_files(self):
-        return [field for field, name in self._saved_files.items() if getattr(self, field).name != name]
-
-    def _delete_replaced_files(self, fields):
-        for field in fields:
-            old_name = self._saved_files[field]
-            if old_name:
-                getattr(self, field).storage.delete(old_name)
-        self._remember_files()
-
-    @property
-    def thumbnail_url(self) -> str | None:
-        return self.thumbnail.url if self.thumbnail else None
-
-
-class VideoQuerySet(models.QuerySet):
+class VideoQuerySet(BaseQuerySet):
     def ready(self):
         return self.filter(status=Video.Status.READY)
+
+    def available(self):
+        """What the frontend may see: converted, active, and (for episodes) in an active series."""
+        return self.ready().active().filter(Q(series__isnull=True) | Q(series__active=True))
 
     def movies(self):
         return self.filter(series__isnull=True)
@@ -110,67 +28,19 @@ class VideoQuerySet(models.QuerySet):
         return self.order_by("season_number", "episode_number")
 
 
-class SeriesQuerySet(models.QuerySet):
-    def with_ready_episodes(self):
-        episodes = Video.objects.ready().in_episode_order()
-        return self.filter(episodes__status=Video.Status.READY).distinct().prefetch_related(
-            models.Prefetch("episodes", queryset=episodes, to_attr="_ready_episodes")
-        )
-
-
-class Series(CatalogEntry):
-    thumbnail = models.ImageField(
-        upload_to="thumbnails/series", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content],
-        help_text="Leave empty to use the thumbnail of the first episode.",
-    )
-
-    objects = SeriesQuerySet.as_manager()
-
-    class Meta(CatalogEntry.Meta):
-        verbose_name_plural = "series"
-
-    def save(self, *args, **kwargs):
-        if not self.key:
-            self.key = unique_key(Series, self.title, self.pk)
-        changed = self._changed_files()
-        self._shrink_new_thumbnail(changed)
-        super().save(*args, **kwargs)
-        self._delete_replaced_files(changed)
-
-    @property
-    def ready_episodes(self):
-        if not hasattr(self, "_ready_episodes"):
-            self._ready_episodes = list(self.episodes.ready().in_episode_order())
-        return self._ready_episodes
-
-    @property
-    def thumbnail_url(self) -> str | None:
-        if self.thumbnail:
-            return self.thumbnail.url
-        return next((episode.thumbnail_url for episode in self.ready_episodes if episode.thumbnail), None)
-
-
-class Video(CatalogEntry):
+class Video(Content):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         PROCESSING = "processing", "Processing"
         READY = "ready", "Ready"
         FAILED = "failed", "Failed"
 
-    series = models.ForeignKey(
-        Series, null=True, blank=True, on_delete=models.PROTECT, related_name="episodes",
-        help_text="Leave empty for a movie.",
-    )
+    series = models.ForeignKey("series.Series", null=True, blank=True, on_delete=models.PROTECT, related_name="episodes")
     season_number = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
     episode_number = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
 
-    source_file = models.FileField(
-        upload_to="uploads", blank=True, validators=[FileExtensionValidator(VIDEO_EXTENSIONS)]
-    )
-    thumbnail = models.ImageField(
-        upload_to="thumbnails/videos", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content],
-        help_text="Leave empty to use a frame from the video.",
-    )
+    source_file = models.FileField(upload_to="uploads", blank=True, validators=[FileExtensionValidator(VIDEO_EXTENSIONS)])
+    thumbnail = models.ImageField(upload_to="thumbnails/videos", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content])
     thumbnail_generated = models.BooleanField(default=False, editable=False)
 
     status = models.CharField(choices=Status, default=Status.PENDING, max_length=20, editable=False, db_index=True)
@@ -181,7 +51,7 @@ class Video(CatalogEntry):
 
     file_fields = ("source_file", "thumbnail")
 
-    class Meta(CatalogEntry.Meta):
+    class Meta(Content.Meta):
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -242,3 +112,18 @@ class Video(CatalogEntry):
     @property
     def best_stream_path(self) -> Path:
         return self.hls_dir / f"{self.max_resolution}p.m3u8"
+
+
+class Film(Video):
+    """Admin view on videos without a series (same table as Video)."""
+
+    class Meta:
+        proxy = True
+
+
+class Episode(Video):
+    """Admin view on videos that belong to a series (same table as Video)."""
+
+    class Meta:
+        proxy = True
+        ordering = ["series__title", "season_number", "episode_number"]

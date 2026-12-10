@@ -8,8 +8,10 @@ from pathlib import Path
 
 from django.conf import settings
 
-from .images import THUMBNAIL_MAX_WIDTH
-from .models import Video, invalidate_catalog_cache
+from core.cache import invalidate_catalog_cache
+from core.images import THUMBNAIL_MAX_WIDTH
+
+from .models import Video
 
 
 logger = logging.getLogger(__name__)
