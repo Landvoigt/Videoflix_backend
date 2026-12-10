@@ -51,8 +51,13 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt.token_blacklist",
     "drf_spectacular",
 
+    "core",
     "user",
+    "user_profile",
     "video",
+    "series",
+    "watchlist",
+    "playback",
     "contact",
 ]
 
@@ -63,6 +68,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "core.current_user.CurrentRequestMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -247,7 +253,7 @@ LOGGING = {
     },
     "root": {"handlers": ["console"], "level": "WARNING"},
     "loggers": {
-        app: {"level": env("LOG_LEVEL", default="INFO")} for app in ("user", "video", "contact", "videoflix")
+        app: {"level": env("LOG_LEVEL", default="INFO")} for app in ("core", "user", "user_profile", "video", "series", "watchlist", "playback", "contact", "videoflix")
     },
 }
 
