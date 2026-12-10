@@ -1,14 +1,15 @@
 from django.db import models
 
+from core.models import BaseModel
 
-class WatchProgress(models.Model):
+
+class WatchProgress(BaseModel):
     COMPLETION_RATIO = 0.95
 
-    profile = models.ForeignKey("user.Profile", on_delete=models.CASCADE, related_name="watch_progress")
+    profile = models.ForeignKey("user_profile.Profile", on_delete=models.CASCADE, related_name="watch_progress")
     video = models.ForeignKey("video.Video", on_delete=models.CASCADE, related_name="watch_progress")
-    position = models.PositiveIntegerField(help_text="Playback position in seconds.")
+    position = models.PositiveIntegerField()
     completed = models.BooleanField(default=False)
-    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["-updated_at"]
@@ -30,6 +31,6 @@ class WatchProgress(models.Model):
             position = min(position, total)
         completed = total is not None and position >= total * cls.COMPLETION_RATIO
         progress, _ = cls.objects.update_or_create(
-            profile=profile, video=video, defaults={"position": position, "completed": completed}
+            profile=profile, video=video, defaults={"position": position, "completed": completed, "active": True}
         )
         return progress

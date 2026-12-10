@@ -1,6 +1,8 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 
+from core.models import BaseModel
+
 
 class UserManager(BaseUserManager):
     use_in_migrations = True
@@ -34,8 +36,10 @@ class UserManager(BaseUserManager):
         return self._create_user(email, password, **extra_fields)
 
 
-class User(AbstractUser):
+class User(BaseModel, AbstractUser):
     username = None
+    date_joined = None
+    active = None
     email = models.EmailField("email address", unique=True)
 
     USERNAME_FIELD = "email"

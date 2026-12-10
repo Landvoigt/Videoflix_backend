@@ -19,6 +19,6 @@ def flush_expired_tokens():
 def delete_unverified_accounts():
     cutoff = timezone.now() - timedelta(days=UNVERIFIED_ACCOUNT_DAYS)
     deleted, _ = User.objects.filter(
-        is_active=False, is_staff=False, last_login__isnull=True, date_joined__lt=cutoff
+        is_active=False, is_staff=False, last_login__isnull=True, created_at__lt=cutoff
     ).delete()
     logger.info("Deleted %s unverified account(s)", deleted)

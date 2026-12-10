@@ -7,7 +7,7 @@ from .account import UserSerializer
 from .fields import EmailField, PasswordField, validate_new_password
 
 
-class RegisterSerializer(serializers.Serializer):
+class UserRegisterSerializer(serializers.Serializer):
     email = EmailField()
     password = PasswordField()
 
@@ -16,12 +16,12 @@ class RegisterSerializer(serializers.Serializer):
         return attrs
 
 
-class LoginSerializer(serializers.Serializer):
+class SessionLoginSerializer(serializers.Serializer):
     email = EmailField()
     password = PasswordField()
 
 
-class EmailSerializer(serializers.Serializer):
+class PasswordResetSerializer(serializers.Serializer):
     email = EmailField()
 
 
@@ -39,7 +39,7 @@ class UidTokenSerializer(serializers.Serializer):
         return attrs
 
 
-class VerifyEmailSerializer(UidTokenSerializer):
+class EmailVerifySerializer(UidTokenSerializer):
     token_generator = email_verification_token
 
 
@@ -58,5 +58,5 @@ class AccessTokenSerializer(serializers.Serializer):
     access = serializers.CharField()
 
 
-class LoginResponseSerializer(AccessTokenSerializer):
+class SessionSerializer(AccessTokenSerializer):
     user = UserSerializer()

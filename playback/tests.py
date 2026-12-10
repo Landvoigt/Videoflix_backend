@@ -2,15 +2,12 @@ from datetime import timedelta
 
 import pytest
 
-from user.models import Profile, WatchProgress
-from video.models import Series, Video
+from playback.models import WatchProgress
+from series.models import Series
+from video.models import Video
+from user_profile.models import Profile
 
 PROFILES_URL = "/api/profiles/"
-
-
-@pytest.fixture
-def profile(user):
-    return Profile.objects.create(user=user, name="Ada", avatar_id=1)
 
 
 def make_video(title="Movie", minutes=100, **kwargs):

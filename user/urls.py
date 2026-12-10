@@ -1,23 +1,17 @@
 from django.urls import path
-from rest_framework.routers import SimpleRouter
 
-from .views import account, auth
-from .views.profile import ProfileViewSet
+from . import views
 
 app_name = "user"
 
-router = SimpleRouter()
-router.register("profiles", ProfileViewSet, basename="profile")
-
 urlpatterns = [
-    path("auth/register/", auth.RegisterView.as_view(), name="register"),
-    path("auth/verify-email/", auth.VerifyEmailView.as_view(), name="verify-email"),
-    path("auth/login/", auth.LoginView.as_view(), name="login"),
-    path("auth/refresh/", auth.RefreshView.as_view(), name="refresh"),
-    path("auth/logout/", auth.LogoutView.as_view(), name="logout"),
-    path("auth/password-reset/", auth.PasswordResetView.as_view(), name="password-reset"),
-    path("auth/password-reset/confirm/", auth.PasswordResetConfirmView.as_view(), name="password-reset-confirm"),
-    path("user/me/", account.MeView.as_view(), name="me"),
-    path("user/me/password/", account.ChangePasswordView.as_view(), name="change-password"),
-    *router.urls,
+    path("auth/register/", views.UserRegisterView.as_view(), name="user-register"),
+    path("auth/verify-email/", views.EmailVerifyView.as_view(), name="email-verify"),
+    path("auth/login/", views.SessionLoginView.as_view(), name="session-login"),
+    path("auth/refresh/", views.SessionRefreshView.as_view(), name="session-refresh"),
+    path("auth/logout/", views.SessionLogoutView.as_view(), name="session-logout"),
+    path("auth/password-reset/", views.PasswordResetView.as_view(), name="password-reset"),
+    path("auth/password-reset/confirm/", views.PasswordResetConfirmView.as_view(), name="password-reset-confirm"),
+    path("user/me/", views.UserAccountView.as_view(), name="user-account"),
+    path("user/me/password/", views.PasswordChangeView.as_view(), name="password-change"),
 ]

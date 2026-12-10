@@ -44,3 +44,10 @@ def user(db, django_user_model):
 def auth_client(api_client, user):
     api_client.force_authenticate(user)
     return api_client
+
+
+@pytest.fixture
+def profile(user):
+    from user_profile.models import Profile
+
+    return Profile.objects.create(user=user, name="Ada", avatar_id=1)

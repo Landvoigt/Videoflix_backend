@@ -1,7 +1,6 @@
 from rest_framework import serializers
 
-from user.models import Profile
-from video.models import Video
+from .models import Profile
 
 
 class ProfileSerializer(serializers.ModelSerializer):
@@ -23,16 +22,6 @@ class ProfileSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        if self.instance is None and self.user.profiles.count() >= Profile.MAX_PER_USER:
+        if self.instance is None and self.user.profiles.active().count() >= Profile.MAX_PER_USER:
             raise serializers.ValidationError(f"An account can have at most {Profile.MAX_PER_USER} profiles.")
         return attrs
-
-
-class WatchlistAddSerializer(serializers.Serializer):
-    video_key = serializers.SlugField()
-
-    def validate_video_key(self, value):
-        self.video = Video.objects.ready().filter(key=value).first()
-        if self.video is None:
-            raise serializers.ValidationError("Video not found.")
-        return value

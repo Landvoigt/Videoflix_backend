@@ -8,11 +8,11 @@ from .fields import PasswordField, check_current_password, validate_new_password
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name", "date_joined"]
-        read_only_fields = ["id", "email", "date_joined"]
+        fields = ["id", "email", "first_name", "last_name", "created_at"]
+        read_only_fields = ["id", "email", "created_at"]
 
 
-class ChangePasswordSerializer(serializers.Serializer):
+class PasswordChangeSerializer(serializers.Serializer):
     current_password = PasswordField()
     password = PasswordField()
 
@@ -24,7 +24,7 @@ class ChangePasswordSerializer(serializers.Serializer):
         return attrs
 
 
-class DeleteAccountSerializer(serializers.Serializer):
+class UserAccountDeleteSerializer(serializers.Serializer):
     password = PasswordField()
 
     def validate_password(self, value):

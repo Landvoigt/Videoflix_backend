@@ -3,12 +3,11 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from user.serializers.account import ChangePasswordSerializer, DeleteAccountSerializer, UserSerializer
-from user.serializers.auth import LoginResponseSerializer
+from user.serializers.account import UserAccountDeleteSerializer, UserSerializer
 from user.services.session import RefreshCookie, Session
 
 
-class MeView(APIView):
+class UserAccountView(APIView):
     @extend_schema(responses=UserSerializer)
     def get(self, request):
         return Response(UserSerializer(request.user).data)
@@ -20,24 +19,12 @@ class MeView(APIView):
         serializer.save()
         return Response(serializer.data)
 
-    @extend_schema(request=DeleteAccountSerializer, responses={204: None})
+    @extend_schema(request=UserAccountDeleteSerializer, responses={204: None})
     def delete(self, request):
-        serializer = DeleteAccountSerializer(data=request.data, context={"request": request})
+        serializer = UserAccountDeleteSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         Session.end_all(request.user)
         request.user.delete()
         response = Response(status=status.HTTP_204_NO_CONTENT)
         RefreshCookie.delete(response)
         return response
-
-
-class ChangePasswordView(APIView):
-    @extend_schema(request=ChangePasswordSerializer, responses=LoginResponseSerializer)
-    def post(self, request):
-        serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        user = request.user
-        user.set_password(serializer.validated_data["password"])
-        user.save(update_fields=["password"])
-        Session.end_all(user)
-        return Session.start(user)

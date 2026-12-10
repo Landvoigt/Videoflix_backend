@@ -1,11 +1,12 @@
 from rest_framework import serializers
 
-from user.models import WatchProgress
 from video.serializers import VideoSerializer
+
+from .models import WatchProgress
 
 
 class WatchProgressSerializer(serializers.ModelSerializer):
-    position = serializers.IntegerField(min_value=0, help_text="Playback position in seconds.")
+    position = serializers.IntegerField(min_value=0)
 
     class Meta:
         model = WatchProgress

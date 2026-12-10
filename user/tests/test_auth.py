@@ -170,13 +170,13 @@ class TestMe:
         assert response.json()["first_name"] == "Ada"
         assert response.json()["email"] == "viewer@example.com"  # read-only
 
-    def test_change_password_requires_current_password(self, auth_client):
+    def test_password_change_requires_current_password(self, auth_client):
         response = auth_client.post(
             CHANGE_PASSWORD_URL, {"current_password": "wrong", "password": "N3w-Secret-Pass!"}, format="json"
         )
         assert response.status_code == 400
 
-    def test_change_password_logs_out_other_sessions(self, api_client, user):
+    def test_password_change_logs_out_other_sessions(self, api_client, user):
         other_device_refresh = login(api_client).cookies[COOKIE].value
         api_client.force_authenticate(user)
 
@@ -209,7 +209,7 @@ class TestCleanup:
 
         old = User.objects.create_user(email="old@example.com", password=PASSWORD, is_active=False)
         fresh = User.objects.create_user(email="fresh@example.com", password=PASSWORD, is_active=False)
-        User.objects.filter(pk=old.pk).update(date_joined=timezone.now() - timedelta(days=8))
+        User.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=8))
 
         delete_unverified_accounts()
 

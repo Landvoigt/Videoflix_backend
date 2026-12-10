@@ -3,8 +3,9 @@ from datetime import datetime
 
 from django.db.models import Q
 
-from user.models import WatchProgress
 from video.models import Video
+
+from .models import WatchProgress
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,8 @@ class ContinueWatching:
 
     def items(self):
         entries = (
-            WatchProgress.objects.filter(profile=self.profile, video__status=Video.Status.READY)
+            WatchProgress.objects.active()
+            .filter(profile=self.profile, video__in=Video.objects.available())
             .select_related("video__series")
             .order_by("-updated_at")
         )
@@ -47,7 +49,7 @@ class ContinueWatching:
         next_episode = self.next_episode(video)
         if next_episode is None:
             return None
-        saved = WatchProgress.objects.filter(profile=self.profile, video=next_episode, completed=False).first()
+        saved = WatchProgress.objects.active().filter(profile=self.profile, video=next_episode, completed=False).first()
         return ContinueWatchingItem(next_episode, saved.position if saved else 0, entry.updated_at)
 
     @staticmethod
@@ -56,6 +58,6 @@ class ContinueWatching:
             season_number__gt=episode.season_number
         )
         return (
-            Video.objects.ready().filter(later, series_id=episode.series_id)
+            Video.objects.available().filter(later, series_id=episode.series_id)
             .select_related("series").in_episode_order().first()
         )
