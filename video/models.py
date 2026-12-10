@@ -9,6 +9,8 @@ from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
 
+from .images import shrink_image, validate_image_content
+
 
 MOVIE_LIST_CACHE_KEY = "video:list"
 SERIES_LIST_CACHE_KEY = "series:list"
@@ -53,12 +55,48 @@ class CatalogEntry(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    file_fields: tuple[str, ...] = ("thumbnail",)
+
     class Meta:
         abstract = True
         ordering = ["-created_at"]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._remember_files()
+
     def __str__(self):
         return self.title
+
+    def refresh_from_db(self, *args, **kwargs):
+        super().refresh_from_db(*args, **kwargs)
+        self._remember_files()
+
+    def _remember_files(self):
+        self._saved_files = {
+            field: file.name if file._committed else ""
+            for field, file in ((field, getattr(self, field)) for field in self.file_fields)
+        }
+
+    def _shrink_new_thumbnail(self, changed):
+        if "thumbnail" in changed and self.thumbnail and not self.thumbnail._committed:
+            smaller = shrink_image(self.thumbnail.file)
+            if smaller is not None:
+                self.thumbnail.save(self.thumbnail.name, smaller, save=False)
+
+    def _changed_files(self):
+        return [field for field, name in self._saved_files.items() if getattr(self, field).name != name]
+
+    def _delete_replaced_files(self, fields):
+        for field in fields:
+            old_name = self._saved_files[field]
+            if old_name:
+                getattr(self, field).storage.delete(old_name)
+        self._remember_files()
+
+    @property
+    def thumbnail_url(self) -> str | None:
+        return self.thumbnail.url if self.thumbnail else None
 
 
 class VideoQuerySet(models.QuerySet):
@@ -81,8 +119,9 @@ class SeriesQuerySet(models.QuerySet):
 
 
 class Series(CatalogEntry):
-    poster = models.FileField(
-        upload_to="posters/series", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS)]
+    thumbnail = models.ImageField(
+        upload_to="thumbnails/series", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content],
+        help_text="Leave empty to use the thumbnail of the first episode.",
     )
 
     objects = SeriesQuerySet.as_manager()
@@ -93,7 +132,10 @@ class Series(CatalogEntry):
     def save(self, *args, **kwargs):
         if not self.key:
             self.key = unique_key(Series, self.title, self.pk)
+        changed = self._changed_files()
+        self._shrink_new_thumbnail(changed)
         super().save(*args, **kwargs)
+        self._delete_replaced_files(changed)
 
     @property
     def ready_episodes(self):
@@ -102,10 +144,10 @@ class Series(CatalogEntry):
         return self._ready_episodes
 
     @property
-    def poster_url(self) -> str | None:
-        if self.poster:
-            return self.poster.url
-        return next((episode.poster_url for episode in self.ready_episodes if episode.poster), None)
+    def thumbnail_url(self) -> str | None:
+        if self.thumbnail:
+            return self.thumbnail.url
+        return next((episode.thumbnail_url for episode in self.ready_episodes if episode.thumbnail), None)
 
 
 class Video(CatalogEntry):
@@ -125,13 +167,19 @@ class Video(CatalogEntry):
     source_file = models.FileField(
         upload_to="uploads", blank=True, validators=[FileExtensionValidator(VIDEO_EXTENSIONS)]
     )
+    thumbnail = models.ImageField(
+        upload_to="thumbnails/videos", blank=True, validators=[FileExtensionValidator(IMAGE_EXTENSIONS), validate_image_content],
+        help_text="Leave empty to use a frame from the video.",
+    )
+    thumbnail_generated = models.BooleanField(default=False, editable=False)
 
     status = models.CharField(choices=Status, default=Status.PENDING, max_length=20, editable=False, db_index=True)
-    poster = models.FileField(upload_to="posters", blank=True, editable=False)
     duration = models.DurationField(null=True, blank=True, editable=False)
     max_resolution = models.PositiveSmallIntegerField(null=True, blank=True, editable=False)
 
     objects = VideoQuerySet.as_manager()
+
+    file_fields = ("source_file", "thumbnail")
 
     class Meta(CatalogEntry.Meta):
         constraints = [
@@ -147,10 +195,6 @@ class Video(CatalogEntry):
             ),
         ]
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._saved_source_name = self.source_file.name
-
     def clean(self):
         if not self.pk and not self.source_file:
             raise ValidationError({"source_file": "Please upload a video file."})
@@ -163,17 +207,20 @@ class Video(CatalogEntry):
         if not self.key:
             self.key = unique_key(Video, self._key_base(), self.pk)
 
+        changed = self._changed_files()
         self.conversion_requested = bool(self.source_file) and not self.source_file._committed
         if self.conversion_requested:
             self.status = self.Status.PENDING
-        is_replacement = self.conversion_requested and not self._state.adding
-        replaced_source = self._saved_source_name if is_replacement else ""
+        if "thumbnail" in changed:
+            self.thumbnail_generated = False
+            self._shrink_new_thumbnail(changed)
+        self.thumbnail_requested = (
+            "thumbnail" in changed and not self.thumbnail
+            and self.status == self.Status.READY and not self.conversion_requested
+        )
 
         super().save(*args, **kwargs)
-
-        if replaced_source:
-            self.source_file.storage.delete(replaced_source)
-        self._saved_source_name = self.source_file.name
+        self._delete_replaced_files(changed)
 
     def _key_base(self):
         if self.is_episode:
@@ -193,5 +240,5 @@ class Video(CatalogEntry):
         return f"{settings.MEDIA_URL}hls/{self.key}/master.m3u8"
 
     @property
-    def poster_url(self) -> str | None:
-        return self.poster.url if self.poster else None
+    def best_stream_path(self) -> Path:
+        return self.hls_dir / f"{self.max_resolution}p.m3u8"

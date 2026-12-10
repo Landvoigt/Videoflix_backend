@@ -22,5 +22,5 @@ if settings.DEBUG:
     # In production nginx serves these (see deploy/nginx/media.conf).
     urlpatterns += [
         re_path(r"^media/secure/(?P<sig>[\w-]+)/(?P<expires>\d+)/(?P<path>.+)$", serve_signed_stream),
-        re_path(r"^media/(?P<path>posters/.+)$", serve, {"document_root": settings.MEDIA_ROOT}),
+        re_path(r"^media/(?P<path>thumbnails/.+)$", serve, {"document_root": settings.MEDIA_ROOT}),
     ]

@@ -1,10 +1,12 @@
 import re
 from datetime import date, timedelta
+from io import BytesIO
 from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 
 from video import tasks
 from video.models import Video, validate_not_in_future
@@ -15,6 +17,12 @@ VIDEOS_URL = "/api/videos/"
 
 def upload(name="movie.mp4"):
     return SimpleUploadedFile(name, b"fake", content_type="video/mp4")
+
+
+def image(name="cover.jpg", size=(640, 360), image_format="JPEG"):
+    buffer = BytesIO()
+    Image.new("RGB", size, "teal").save(buffer, format=image_format)
+    return SimpleUploadedFile(name, buffer.getvalue(), content_type=f"image/{image_format.lower()}")
 
 
 def make_video(title="Mein Film", **kwargs):
@@ -86,14 +94,15 @@ class TestConvertVideo:
 
         with patch.object(tasks, "probe", return_value=SourceInfo(1920, 1080, 75.4, has_audio=True)), \
              patch.object(tasks, "encode_hls", side_effect=fake_encode), \
-             patch.object(tasks, "extract_poster", return_value="posters/mein-film.jpg"):
+             patch.object(tasks, "extract_thumbnail", return_value="thumbnails/generated/mein-film.jpg"):
             tasks.convert_video(video.pk)
 
         video.refresh_from_db()
         assert video.status == Video.Status.READY
         assert video.duration == timedelta(seconds=75)
         assert video.max_resolution == 1080
-        assert video.poster.name == "posters/mein-film.jpg"
+        assert video.thumbnail.name == "thumbnails/generated/mein-film.jpg"
+        assert video.thumbnail_generated
         assert not video.source_file
         assert not source_path.exists()
         assert (video.hls_dir / "master.m3u8").exists()
@@ -208,3 +217,91 @@ def test_only_video_files_can_be_uploaded():
         video.full_clean()
 
     assert "source_file" in error.value.message_dict
+
+
+def convert(video):
+    """Runs the conversion with ffmpeg mocked; returns the extract_thumbnail mock."""
+
+    def fake_encode(source, work_dir, outputs, info):
+        (work_dir / "master.m3u8").write_text("#EXTM3U")
+
+    with patch.object(tasks, "probe", return_value=SourceInfo(1280, 720, 60, has_audio=True)), \
+         patch.object(tasks, "encode_hls", side_effect=fake_encode), \
+         patch.object(tasks, "extract_thumbnail", return_value=f"thumbnails/generated/{video.key}.jpg") as extract:
+        tasks.convert_video(video.pk)
+    video.refresh_from_db()
+    return extract
+
+
+@pytest.mark.django_db(transaction=True)
+class TestThumbnails:
+    def test_uploaded_thumbnail_is_kept_by_conversion(self, mock_enqueue):
+        video = make_video(thumbnail=image())
+
+        extract = convert(video)
+
+        extract.assert_not_called()
+        assert video.thumbnail.name.startswith("thumbnails/videos/cover")
+        assert not video.thumbnail_generated
+
+    def test_generated_thumbnail_is_renewed_when_the_video_is_replaced(self, mock_enqueue):
+        video = make_video()
+        convert(video)
+
+        video.source_file = upload("better.mp4")
+        video.save()
+
+        assert convert(video).called
+        assert video.thumbnail_generated
+
+    def test_uploading_a_thumbnail_deletes_the_generated_one(self, mock_enqueue, media_root):
+        video = make_video()
+        convert(video)
+        generated = media_root / video.thumbnail.name
+        generated.parent.mkdir(parents=True, exist_ok=True)
+        generated.write_bytes(b"frame")
+
+        video.thumbnail = image()
+        video.save()
+
+        assert not generated.exists()
+        assert not video.thumbnail_generated
+
+    def test_removing_the_thumbnail_takes_a_frame_from_the_stream(self, mock_enqueue):
+        video = make_ready_video(
+            thumbnail=image(), max_resolution=720, duration=timedelta(minutes=5)
+        )
+
+        with patch.object(tasks, "extract_thumbnail", return_value="thumbnails/generated/ready.jpg") as extract:
+            video.thumbnail = None
+            video.save()
+
+        extract.assert_called_once_with(video.hls_dir / "720p.m3u8", "ready", 300.0)
+        video.refresh_from_db()
+        assert video.thumbnail.name == "thumbnails/generated/ready.jpg"
+        assert video.thumbnail_generated
+
+    @pytest.mark.parametrize("thumbnail", [
+        SimpleUploadedFile("x.pdf", b"%PDF"),
+        SimpleUploadedFile("renamed.jpg", b"MZ not really an image"),
+        image("cover.tiff", image_format="TIFF"),
+    ])
+    def test_only_real_web_images_are_accepted(self, thumbnail):
+        video = Video(title="Bad", source_file=upload(), thumbnail=thumbnail)
+
+        with pytest.raises(ValidationError) as error:
+            video.full_clean()
+
+        assert "thumbnail" in error.value.message_dict
+
+    def test_large_upload_is_shrunk_to_1280_wide(self, mock_enqueue, media_root):
+        video = make_video(thumbnail=image("huge.png", size=(4000, 3000), image_format="PNG"))
+
+        with Image.open(media_root / video.thumbnail.name) as stored:
+            assert (stored.size, stored.format) == ((1280, 960), "PNG")
+
+    def test_small_upload_is_stored_unchanged(self, mock_enqueue, media_root):
+        original = image(size=(800, 450))
+        video = make_video(thumbnail=original)
+
+        assert (media_root / video.thumbnail.name).read_bytes() == original.file.getvalue()

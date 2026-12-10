@@ -8,7 +8,7 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from .models import Series, Video, invalidate_catalog_cache
-from .tasks import convert_video
+from .tasks import convert_video, generate_thumbnail
 
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 def queue_conversion(sender, instance, **kwargs):
     if getattr(instance, "conversion_requested", False):
         transaction.on_commit(lambda: enqueue_conversion(instance.pk))
+    elif getattr(instance, "thumbnail_requested", False):
+        transaction.on_commit(lambda: django_rq.enqueue(generate_thumbnail, instance.pk))
 
 
 def enqueue_conversion(video_id):
@@ -27,7 +29,7 @@ def enqueue_conversion(video_id):
 
 @receiver(post_delete, sender=Video)
 def delete_video_files(sender, instance, **kwargs):
-    for field in (instance.source_file, instance.poster):
+    for field in (instance.source_file, instance.thumbnail):
         if field:
             field.storage.delete(field.name)
     if instance.key:
@@ -35,9 +37,9 @@ def delete_video_files(sender, instance, **kwargs):
 
 
 @receiver(post_delete, sender=Series)
-def delete_series_poster(sender, instance, **kwargs):
-    if instance.poster:
-        instance.poster.storage.delete(instance.poster.name)
+def delete_series_thumbnail(sender, instance, **kwargs):
+    if instance.thumbnail:
+        instance.thumbnail.storage.delete(instance.thumbnail.name)
 
 
 @receiver([post_save, post_delete], sender=Video)

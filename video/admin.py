@@ -23,7 +23,7 @@ class SeriesAdmin(admin.ModelAdmin):
     list_filter = ("age_rating",)
     search_fields = ("title", "key")
     readonly_fields = ("key", "created_at", "updated_at")
-    fields = ("title", "description", "age_rating", "release_year", "poster", "key", "created_at", "updated_at")
+    fields = ("title", "description", "age_rating", "release_year", "thumbnail", "key", "created_at", "updated_at")
     inlines = [EpisodeInline]
 
 
@@ -37,11 +37,11 @@ class VideoAdmin(admin.ModelAdmin):
     list_select_related = ("series",)
     search_fields = ("title", "key", "series__title")
     autocomplete_fields = ("series",)
-    readonly_fields = ("key", "status", "poster", "duration", "max_resolution", "created_at", "updated_at")
+    readonly_fields = ("key", "status", "thumbnail_generated", "duration", "max_resolution", "created_at", "updated_at")
     fieldsets = (
-        (None, {"fields": ("title", "description", "age_rating", "release_year", "source_file")}),
+        (None, {"fields": ("title", "description", "age_rating", "release_year", "source_file", "thumbnail")}),
         ("Episode", {"fields": ("series", "season_number", "episode_number"), "description": "Leave empty for a movie."}),
-        ("Conversion", {"fields": ("key", "status", "poster", "duration", "max_resolution", "created_at", "updated_at")}),
+        ("Conversion", {"fields": ("key", "status", "thumbnail_generated", "duration", "max_resolution", "created_at", "updated_at")}),
     )
     actions = ["convert_again"]
 

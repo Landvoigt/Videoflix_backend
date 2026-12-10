@@ -7,12 +7,12 @@ from .media_links import sign_stream_url
 from .models import Series, Video
 
 
-URL_FIELDS = ("hls_url", "poster_url")
+URL_FIELDS = ("hls_url", "thumbnail_url")
 
 
 class VideoSerializer(serializers.ModelSerializer):
     hls_url = serializers.CharField(read_only=True)
-    poster_url = serializers.CharField(read_only=True, allow_null=True)
+    thumbnail_url = serializers.CharField(read_only=True, allow_null=True)
     series = serializers.SlugRelatedField(slug_field="key", read_only=True)
 
     class Meta:
@@ -29,14 +29,14 @@ class VideoSerializer(serializers.ModelSerializer):
             "duration",
             "max_resolution",
             "hls_url",
-            "poster_url",
+            "thumbnail_url",
             "created_at",
         ]
 
 
 class EpisodeSerializer(serializers.ModelSerializer):
     hls_url = serializers.CharField(read_only=True)
-    poster_url = serializers.CharField(read_only=True, allow_null=True)
+    thumbnail_url = serializers.CharField(read_only=True, allow_null=True)
 
     class Meta:
         model = Video
@@ -48,7 +48,7 @@ class EpisodeSerializer(serializers.ModelSerializer):
             "duration",
             "max_resolution",
             "hls_url",
-            "poster_url",
+            "thumbnail_url",
         ]
 
 
@@ -58,7 +58,7 @@ class SeasonSerializer(serializers.Serializer):
 
 
 class SeriesSerializer(serializers.ModelSerializer):
-    poster_url = serializers.CharField(read_only=True, allow_null=True)
+    thumbnail_url = serializers.CharField(read_only=True, allow_null=True)
     season_count = serializers.SerializerMethodField()
     episode_count = serializers.SerializerMethodField()
 
@@ -70,7 +70,7 @@ class SeriesSerializer(serializers.ModelSerializer):
             "description",
             "age_rating",
             "release_year",
-            "poster_url",
+            "thumbnail_url",
             "season_count",
             "episode_count",
             "created_at",

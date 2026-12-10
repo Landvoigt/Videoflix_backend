@@ -8,13 +8,13 @@ from pathlib import Path
 
 from django.conf import settings
 
+from .images import THUMBNAIL_MAX_WIDTH
 from .models import Video, invalidate_catalog_cache
 
 
 logger = logging.getLogger(__name__)
 
-POSTER_SECOND = 10
-POSTER_MAX_WIDTH = 1280
+THUMBNAIL_SECOND = 10
 KEYFRAME_SECONDS = 2
 SEGMENT_SECONDS = 4
 UPSCALE_TOLERANCE = 1.02
@@ -57,7 +57,7 @@ class Output:
 
 
 def convert_video(video_id):
-    """RQ job: create poster + HLS renditions for a video and mark it ready."""
+    """RQ job: create the HLS renditions (and a thumbnail if none was uploaded) and mark the video ready."""
     video = Video.objects.filter(pk=video_id).first()
     if video is None:
         logger.warning("Video %s no longer exists, skipping conversion", video_id)
@@ -69,11 +69,12 @@ def convert_video(video_id):
         source = Path(video.source_file.path)
         info = probe(source)
         outputs = plan_outputs(info)
+        if needs_generated_thumbnail(video):
+            set_generated_thumbnail(video, extract_thumbnail(source, video.key, info.duration))
 
         shutil.rmtree(work_dir, ignore_errors=True)
         work_dir.mkdir(parents=True)
         encode_hls(source, work_dir, outputs, info)
-        poster_name = extract_poster(source, video.key, info.duration)
         publish(work_dir, video.hls_dir)
     except Exception:
         logger.exception("Conversion of video %s failed", video_id)
@@ -86,12 +87,34 @@ def convert_video(video_id):
         status=Video.Status.READY,
         duration=timedelta(seconds=round(info.duration)),
         max_resolution=outputs[-1].rendition.box_height,
-        poster=poster_name,
         source_file="",
     )
     invalidate_catalog_cache()
     logger.info("Video %s converted (%s)", video_id, ", ".join(o.rendition.name for o in outputs))
     delete_source(storage, source_name)
+
+
+def generate_thumbnail(video_id):
+    """RQ job: take a frame from the stream when the uploaded thumbnail of a ready video was removed."""
+    video = Video.objects.ready().filter(pk=video_id).first()
+    if video is None or not needs_generated_thumbnail(video):
+        return
+    source = Path(video.source_file.path) if video.source_file else video.best_stream_path
+    set_generated_thumbnail(video, extract_thumbnail(source, video.key, video.duration.total_seconds()))
+    invalidate_catalog_cache()
+
+
+def needs_generated_thumbnail(video):
+    return not video.thumbnail or video.thumbnail_generated
+
+
+def set_generated_thumbnail(video, name):
+    """Only if nobody uploaded a thumbnail in the meantime."""
+    updated = Video.objects.filter(pk=video.pk, thumbnail=video.thumbnail.name).update(
+        thumbnail=name, thumbnail_generated=True
+    )
+    if not updated:
+        video.thumbnail.storage.delete(name)
 
 
 def delete_source(storage, name):
@@ -209,17 +232,17 @@ def publish(work_dir: Path, hls_dir: Path):
     work_dir.rename(hls_dir)
 
 
-def extract_poster(source: Path, key: str, duration: float) -> str:
-    """Extract a poster frame and return its storage name (relative to MEDIA_ROOT)."""
-    name = f"posters/{key}.jpg"
+def extract_thumbnail(source: Path, key: str, duration: float) -> str:
+    """Extract a frame and return its storage name (relative to MEDIA_ROOT)."""
+    name = f"thumbnails/generated/{key}.jpg"
     target = Path(settings.MEDIA_ROOT) / name
     target.parent.mkdir(parents=True, exist_ok=True)
-    timestamp = min(POSTER_SECOND, duration / 2)
+    timestamp = min(THUMBNAIL_SECOND, duration / 2)
     run([
         "ffmpeg", "-y", "-v", "error",
         "-ss", f"{timestamp:.3f}", "-i", str(source),
         "-frames:v", "1",
-        "-vf", f"scale='min({POSTER_MAX_WIDTH},iw)':-2",
+        "-vf", f"scale='min({THUMBNAIL_MAX_WIDTH},iw)':-2",
         "-q:v", "3",
         str(target),
     ])

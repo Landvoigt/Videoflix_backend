@@ -79,3 +79,13 @@ class TestSeriesApi:
         make_episode(series, 1, 1)
 
         assert len(auth_client.get(SERIES_URL).json()) == 1
+
+
+@pytest.mark.django_db
+def test_series_without_thumbnail_uses_first_episode(auth_client, series):
+    make_episode(series, 2, 1, thumbnail="thumbnails/generated/late.jpg")
+    make_episode(series, 1, 1, thumbnail="thumbnails/generated/first.jpg")
+
+    response = auth_client.get(f"{SERIES_URL}{series.key}/").json()
+
+    assert response["thumbnail_url"] == "http://testserver/media/thumbnails/generated/first.jpg"
