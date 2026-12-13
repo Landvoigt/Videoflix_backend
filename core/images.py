@@ -9,7 +9,6 @@ THUMBNAIL_MAX_WIDTH = 1280
 
 
 def shrink_image(file, max_width=THUMBNAIL_MAX_WIDTH):
-    """Returns a downscaled copy if the image is wider than max_width, otherwise None."""
     file.seek(0)
     with Image.open(file) as image:
         image_format = image.format

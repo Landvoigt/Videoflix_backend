@@ -9,6 +9,7 @@ from django.db.models import Q
 from category.models import active_categories_prefetch
 from core.images import validate_image_content
 from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
+from core.visibility import access_prefetch, sees_everything, shared_with
 
 
 VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
@@ -20,6 +21,18 @@ class VideoQuerySet(BaseQuerySet):
 
     def available(self):
         return self.ready().active().filter(Q(series__isnull=True) | Q(series__active=True))
+
+    def visible_to(self, user):
+        videos = self.available()
+        if sees_everything(user):
+            return videos
+        series_model = self.model._meta.get_field("series").related_model
+        films = Q(series__isnull=True) & shared_with(self.model, user)
+        episodes = Q(series__isnull=False) & shared_with(series_model, user, path="series__")
+        return videos.filter(films | episodes)
+
+    def with_access(self):
+        return self.prefetch_related(*access_prefetch())
 
     def movies(self):
         return self.filter(series__isnull=True)

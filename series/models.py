@@ -4,10 +4,18 @@ from django.db import models
 from category.models import active_categories_prefetch
 from core.images import validate_image_content
 from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
+from core.visibility import access_prefetch, sees_everything, shared_with
 from video.models import Video
 
 
 class SeriesQuerySet(BaseQuerySet):
+    def visible_to(self, user):
+        series = self.available()
+        return series if sees_everything(user) else series.filter(shared_with(self.model, user))
+
+    def with_access(self):
+        return self.prefetch_related(*access_prefetch())
+
     def available(self):
         episodes = Video.objects.available().select_related("series").in_episode_order()
         return (

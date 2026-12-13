@@ -17,7 +17,6 @@ from .tasks import convert_video, generate_thumbnail
 
 logger = logging.getLogger(__name__)
 
-# Django sends signals with the class that was saved, so the admin proxies need their own connection.
 VIDEO_CLASSES = (Video, Film, Episode)
 
 
@@ -50,12 +49,18 @@ def invalidate_cache(sender, **kwargs):
 def only_films_get_categories(sender, instance, action, reverse, pk_set, **kwargs):
     if action != "pre_add":
         return
-    if reverse:  # category.films.add(...)
+    if reverse:
         has_episode = Video.objects.filter(pk__in=pk_set, series__isnull=False).exists()
-    else:  # video.categories.add(...)
+    else:
         has_episode = instance.is_episode
     if has_episode:
         raise ValidationError("Episodes can't have categories; categorise the series instead.")
+
+
+@receiver(m2m_changed, sender=Video.users.through)
+@receiver(m2m_changed, sender=Video.groups.through)
+def sharing_changed(sender, **kwargs):
+    invalidate_catalog_cache()
 
 
 for video_class in VIDEO_CLASSES:

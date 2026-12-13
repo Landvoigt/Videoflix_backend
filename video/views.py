@@ -4,6 +4,7 @@ from rest_framework import viewsets
 from rest_framework.response import Response
 
 from core.cache import MOVIE_LIST_CACHE_KEY
+from core.visibility import access_of, visible_items
 
 from .models import Video
 from .serializers import VideoSerializer, with_absolute_urls
@@ -16,15 +17,19 @@ CATEGORY_FILTER = OpenApiParameter("category", str, description="Only items in t
 
 
 class CachedListMixin:
-    """The whole list is cached in Redis; the optional ?category= filter runs on the cached list."""
-
     list_cache_key: str
 
-    def list(self, request, *args, **kwargs):
+    def cached_items(self):
         items = cache.get(self.list_cache_key)
         if items is None:
-            items = list(self.get_serializer(self.get_queryset(), many=True).data)
+            objects = list(self.get_list_queryset())
+            data = self.get_serializer(objects, many=True).data
+            items = [{**item, "_access": access_of(obj)} for obj, item in zip(objects, data)]
             cache.set(self.list_cache_key, items, LIST_CACHE_TIMEOUT)
+        return items
+
+    def list(self, request, *args, **kwargs):
+        items = visible_items(self.cached_items(), request.user)
         category = request.query_params.get("category")
         if category:
             items = [item for item in items if category in item["categories"]]
@@ -41,6 +46,8 @@ class VideoViewSet(CachedListMixin, viewsets.ReadOnlyModelViewSet):
     lookup_field = "key"
     list_cache_key = MOVIE_LIST_CACHE_KEY
 
+    def get_list_queryset(self):
+        return Video.objects.available().movies().select_related("series").with_categories().with_access()
+
     def get_queryset(self):
-        videos = Video.objects.available().select_related("series").with_categories()
-        return videos.movies() if self.action == "list" else videos
+        return Video.objects.visible_to(self.request.user).select_related("series").with_categories()

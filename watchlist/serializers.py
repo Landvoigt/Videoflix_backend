@@ -7,7 +7,7 @@ class WatchlistAddSerializer(serializers.Serializer):
     video_key = serializers.SlugField()
 
     def validate_video_key(self, value):
-        self.video = Video.objects.available().filter(key=value).first()
+        self.video = Video.objects.visible_to(self.context["request"].user).filter(key=value).first()
         if self.video is None:
             raise serializers.ValidationError("Video not found.")
         return value

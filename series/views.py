@@ -12,7 +12,12 @@ from .serializers import SeriesDetailSerializer, SeriesSerializer
 class SeriesViewSet(CachedListMixin, viewsets.ReadOnlyModelViewSet):
     lookup_field = "key"
     list_cache_key = SERIES_LIST_CACHE_KEY
-    queryset = Series.objects.available()
+
+    def get_list_queryset(self):
+        return Series.objects.available().with_access()
+
+    def get_queryset(self):
+        return Series.objects.visible_to(self.request.user)
 
     def get_serializer_class(self):
         return SeriesDetailSerializer if self.action == "retrieve" else SeriesSerializer

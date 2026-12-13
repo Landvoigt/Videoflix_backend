@@ -15,7 +15,7 @@ class WatchlistView(ProfileScopedMixin, APIView):
     @extend_schema(responses=VideoSerializer(many=True))
     def get(self, request, profile_id):
         videos = (
-            Video.objects.available()
+            Video.objects.visible_to(request.user)
             .filter(watchlist_entries__profile=self.get_profile(), watchlist_entries__active=True)
             .select_related("series").with_categories().order_by("-watchlist_entries__created_at")
         )
@@ -24,7 +24,7 @@ class WatchlistView(ProfileScopedMixin, APIView):
     @extend_schema(request=WatchlistAddSerializer, responses={201: None, 200: None})
     def post(self, request, profile_id):
         profile = self.get_profile()
-        serializer = WatchlistAddSerializer(data=request.data)
+        serializer = WatchlistAddSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         entry, created = WatchlistEntry.objects.get_or_create(profile=profile, video=serializer.video)
         if not created and not entry.active:

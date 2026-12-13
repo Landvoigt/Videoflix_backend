@@ -29,7 +29,7 @@ class WatchProgressView(ProfileScopedMixin, APIView):
     @extend_schema(request=WatchProgressSerializer, responses=WatchProgressSerializer)
     def put(self, request, profile_id, video_key):
         profile = self.get_profile()
-        video = get_object_or_404(Video.objects.available(), key=video_key)
+        video = get_object_or_404(Video.objects.visible_to(request.user), key=video_key)
         serializer = WatchProgressSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         progress = WatchProgress.record(profile, video, serializer.validated_data["position"])

@@ -4,12 +4,12 @@ from core.models import BaseModel, BaseQuerySet, unique_key
 
 
 class CategoryQuerySet(BaseQuerySet):
-    def available(self):
+    def visible_to(self, user):
         from series.models import Series
         from video.models import Video
 
-        films = Video.objects.available().movies()
-        series = Series.objects.active().filter(episodes__in=Video.objects.available())
+        films = Video.objects.visible_to(user).movies().values("pk")
+        series = Series.objects.visible_to(user).values("pk")
         return self.active().filter(models.Q(films__in=films) | models.Q(series__in=series)).distinct()
 
 

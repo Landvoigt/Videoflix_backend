@@ -26,13 +26,18 @@ class BaseVideoAdmin(BaseAdmin):
 
 @admin.register(Film)
 class FilmAdmin(BaseVideoAdmin):
-    list_display = ("title", "status", "age_rating", "release_year", "duration", "max_resolution", "created_at")
-    list_filter = ("status", "categories", "age_rating")
+    list_display = ("title", "status", "private", "age_rating", "release_year", "duration", "max_resolution", "created_at")
+    list_filter = ("status", "private", "categories", "age_rating")
     fieldsets = (
         (None, {"fields": ("title", "description", "categories", "age_rating", "release_year", "source_file", "thumbnail")}),
+        ("Access", {
+            "fields": ("private", "users", "groups"),
+            "description": "Private: only the users and groups below (and staff) can see it. Public: everybody.",
+        }),
         ("Conversion", {"fields": CONVERSION_FIELDS}),
     )
-    filter_horizontal = ("categories",)
+    filter_horizontal = ("categories", "groups")
+    autocomplete_fields = ("users",)
 
     def get_queryset(self, request):
         return super().get_queryset(request).filter(series__isnull=True)

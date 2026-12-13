@@ -1,5 +1,6 @@
 from datetime import date
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
@@ -46,6 +47,10 @@ class Content(BaseModel):
     release_year = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1888), validate_not_in_future])
     key = models.SlugField(max_length=100, unique=True, editable=False)
 
+    private = models.BooleanField(default=False)
+    users = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+")
+    groups = models.ManyToManyField("auth.Group", blank=True, related_name="+")
+
     file_fields: tuple[str, ...] = ("thumbnail",)
 
     class Meta:
@@ -64,7 +69,7 @@ class Content(BaseModel):
         self._remember_files()
 
     def _remember_files(self):
-        deferred = self.get_deferred_fields()  # reading those would cost one query per object
+        deferred = self.get_deferred_fields()
         self._saved_files = {
             field: file.name if file._committed else ""
             for field, file in ((field, getattr(self, field)) for field in self.file_fields if field not in deferred)

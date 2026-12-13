@@ -22,10 +22,17 @@ class EpisodeInline(admin.TabularInline):
 
 @admin.register(Series)
 class SeriesAdmin(BaseAdmin):
-    list_display = ("title", "age_rating", "release_year", "created_at")
-    list_filter = ("categories", "age_rating")
+    list_display = ("title", "private", "age_rating", "release_year", "created_at")
+    list_filter = ("private", "categories", "age_rating")
     search_fields = ("title", "key")
     readonly_fields = ("key",)
-    fields = ("title", "description", "categories", "age_rating", "release_year", "thumbnail", "key")
-    filter_horizontal = ("categories",)
+    fieldsets = (
+        (None, {"fields": ("title", "description", "categories", "age_rating", "release_year", "thumbnail", "key")}),
+        ("Access", {
+            "fields": ("private", "users", "groups"),
+            "description": "Private: only the users and groups below (and staff) can see it. Public: everybody.",
+        }),
+    )
+    filter_horizontal = ("categories", "groups")
+    autocomplete_fields = ("users",)
     inlines = [EpisodeInline]

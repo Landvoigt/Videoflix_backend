@@ -25,7 +25,7 @@ class ContinueWatching:
     def items(self):
         entries = (
             WatchProgress.objects.active()
-            .filter(profile=self.profile, video__in=Video.objects.available())
+            .filter(profile=self.profile, video__in=Video.objects.visible_to(self.profile.user))
             .select_related("video__series")
             .prefetch_related(active_categories_prefetch("video__categories"))
             .order_by("-updated_at")
@@ -54,12 +54,11 @@ class ContinueWatching:
         saved = WatchProgress.objects.active().filter(profile=self.profile, video=next_episode, completed=False).first()
         return ContinueWatchingItem(next_episode, saved.position if saved else 0, entry.updated_at)
 
-    @staticmethod
-    def next_episode(episode):
+    def next_episode(self, episode):
         later = Q(season_number=episode.season_number, episode_number__gt=episode.episode_number) | Q(
             season_number__gt=episode.season_number
         )
         return (
-            Video.objects.available().filter(later, series_id=episode.series_id)
+            Video.objects.visible_to(self.profile.user).filter(later, series_id=episode.series_id)
             .select_related("series").in_episode_order().first()
         )

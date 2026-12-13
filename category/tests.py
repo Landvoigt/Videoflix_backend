@@ -83,7 +83,7 @@ class TestCategoryApi:
         for number in range(5):
             make_film(f"Film {number}").categories.add(comedy, horror)
 
-        with django_assert_max_num_queries(3):
+        with django_assert_max_num_queries(4):
             auth_client.get(VIDEOS_URL)
 
 
