@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -49,6 +50,13 @@ class TestRegistration:
         assert response.status_code == 201
         assert User.objects.count() == 1
         assert mailoutbox == []
+
+    def test_existing_email_takes_as_long_as_a_new_one(self, api_client, user):
+        # A new account hashes the password; without the same work an existing email would answer faster.
+        with patch.object(User, "set_password", autospec=True) as hashing:
+            api_client.post(REGISTER_URL, {"email": user.email, "username": "newviewer", "password": PASSWORD}, format="json")
+
+        hashing.assert_called_once()
 
     def test_rejects_weak_password(self, api_client):
         response = api_client.post(REGISTER_URL, {"email": "new@example.com", "username": "newviewer", "password": "12345678"}, format="json")

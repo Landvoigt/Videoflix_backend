@@ -7,6 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.utils import timezone
 
 from core.cache import invalidate_catalog_cache
 from core.images import THUMBNAIL_MAX_WIDTH
@@ -90,6 +91,7 @@ def convert_video(video_id):
         duration=timedelta(seconds=round(info.duration)),
         max_resolution=outputs[-1].rendition.box_height,
         source_file="",
+        updated_at=timezone.now(),
     )
     if not updated:
         logger.info("Video %s got a new file during the conversion; leaving it to the next job", video_id)
@@ -116,7 +118,7 @@ def needs_generated_thumbnail(video):
 def set_generated_thumbnail(video, name):
     """Only if nobody uploaded a thumbnail in the meantime."""
     updated = Video.objects.filter(pk=video.pk, thumbnail=video.thumbnail.name).update(
-        thumbnail=name, thumbnail_generated=True
+        thumbnail=name, thumbnail_generated=True, updated_at=timezone.now()
     )
     if not updated:
         video.thumbnail.storage.delete(name)

@@ -334,6 +334,19 @@ class TestThumbnails:
         assert video.thumbnail.name == "thumbnails/generated/ready.jpg"
         assert video.thumbnail_generated
 
+    def test_new_thumbnail_with_the_same_file_name_gets_a_new_url(self, mock_enqueue):
+        video = make_ready_video(max_resolution=720, duration=timedelta(minutes=5))
+        tasks.set_generated_thumbnail(video, "thumbnails/generated/ready.jpg")
+        Video.objects.filter(pk=video.pk).update(updated_at=video.updated_at - timedelta(minutes=1))  # made earlier
+        video.refresh_from_db()
+        first_url = video.thumbnail_url
+
+        tasks.set_generated_thumbnail(video, "thumbnails/generated/ready.jpg")
+        video.refresh_from_db()
+
+        assert video.thumbnail_url.split("?")[0] == first_url.split("?")[0]
+        assert video.thumbnail_url != first_url
+
     @pytest.mark.parametrize("thumbnail", [
         SimpleUploadedFile("x.pdf", b"%PDF"),
         SimpleUploadedFile("renamed.jpg", b"MZ not really an image"),

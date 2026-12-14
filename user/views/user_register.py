@@ -27,6 +27,8 @@ class UserRegisterView(PublicAPIView):
                     )
             except IntegrityError:
                 return Response({"username": ["This username is already taken."]}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            User().set_password(data["password"])  # same hashing time as for a new account, so no timing leak
         if not user.is_email_verified:
             AccountEmail.send_verification(user)
         # Same answer for new and existing emails, so nobody can probe which emails are registered.

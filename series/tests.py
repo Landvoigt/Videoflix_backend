@@ -88,4 +88,4 @@ def test_series_without_thumbnail_uses_first_episode(auth_client, series):
 
     response = auth_client.get(f"{SERIES_URL}{series.key}/").json()
 
-    assert response["thumbnail_url"] == "http://testserver/media/thumbnails/generated/first.jpg"
+    assert response["thumbnail_url"].startswith("http://testserver/media/thumbnails/generated/first.jpg?v=")

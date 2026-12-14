@@ -5,7 +5,6 @@ from pathlib import Path
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
-# Windows maps .ts to "video/vnd.dlna.mpeg-tts" via the registry; use the HLS standard type everywhere.
 mimetypes.add_type("video/mp2t", ".ts")
 
 
@@ -14,8 +13,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env()
 environ.Env.read_env(BASE_DIR / "videoflix" / ".env")
 
-
-# --- Core -------------------------------------------------------------------
 
 SECRET_KEY = env("SECRET_KEY")
 
@@ -90,8 +87,6 @@ TEMPLATES = [
 ]
 
 
-# --- Security ---------------------------------------------------------------
-
 SECURE_SSL_REDIRECT = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
@@ -103,11 +98,8 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 
-# The refresh token cookie is sent cross-origin from the frontend.
 CORS_ALLOW_CREDENTIALS = True
 
-
-# --- Database & cache -------------------------------------------------------
 
 DATABASES = {
     "default": {
@@ -144,11 +136,8 @@ RQ_QUEUES = {
     },
 }
 
-# Max runtime of one video conversion job (seconds)
 VIDEO_CONVERSION_TIMEOUT = env.int("VIDEO_CONVERSION_TIMEOUT", default=4 * 60 * 60)
 
-
-# --- Authentication ---------------------------------------------------------
 
 AUTH_USER_MODEL = "user.User"
 AUTHENTICATION_BACKENDS = ["user.backends.EmailOrUsernameBackend"]
@@ -165,7 +154,6 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# Lifetime of email verification and password reset links (seconds)
 PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 
 SIMPLE_JWT = {
@@ -177,8 +165,6 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
-# The refresh token never reaches JavaScript: it lives in an HttpOnly cookie
-# that is only sent to the auth endpoints.
 REFRESH_COOKIE = {
     "NAME": "refresh_token",
     "PATH": "/api/auth/",
@@ -186,8 +172,6 @@ REFRESH_COOKIE = {
     "SAMESITE": "Lax",
 }
 
-
-# --- REST framework ---------------------------------------------------------
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -207,8 +191,6 @@ REST_FRAMEWORK = {
         "email": "5/hour",
         "contact": "5/hour",
     },
-    # Behind nginx every request comes from nginx; the client IP is taken from X-Forwarded-For.
-    # Must match the number of proxies in front of Django, otherwise clients can fake their IP.
     "NUM_PROXIES": env.int("NUM_PROXIES", default=0 if DEBUG else 1),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -219,13 +201,10 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
-    # Public while developing, admins only (via admin login) in production.
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny" if DEBUG else "rest_framework.permissions.IsAdminUser"],
     "SERVE_AUTHENTICATION": ["rest_framework.authentication.SessionAuthentication"],
 }
 
-
-# --- Email ------------------------------------------------------------------
 
 MAILERS = {
     "default": {
@@ -246,8 +225,6 @@ CONTACT_RECIPIENTS = [
 ]
 
 
-# --- Logging ----------------------------------------------------------------
-
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -264,15 +241,11 @@ LOGGING = {
 }
 
 
-# --- Internationalization ---------------------------------------------------
-
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 
-
-# --- Static & media files ---------------------------------------------------
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "static"
@@ -280,7 +253,8 @@ STATIC_ROOT = BASE_DIR / "static"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
-# Streams are only reachable through signed, expiring links (checked by nginx `secure_link`).
+FILE_UPLOAD_TEMP_DIR = MEDIA_ROOT / "uploads" / "tmp"
+
 MEDIA_SIGNING_KEY = env("MEDIA_SIGNING_KEY", default=SECRET_KEY if DEBUG else None)
 if not MEDIA_SIGNING_KEY:
     raise ImproperlyConfigured("Set MEDIA_SIGNING_KEY (it must match the key in the nginx config).")

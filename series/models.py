@@ -1,5 +1,6 @@
 from django.core.validators import FileExtensionValidator
 from django.db import models
+from django.db.models import Exists, OuterRef
 
 from category.models import active_categories_prefetch
 from core.images import validate_image_content
@@ -18,10 +19,10 @@ class SeriesQuerySet(BaseQuerySet):
 
     def available(self):
         episodes = Video.objects.available().select_related("series").in_episode_order()
+        has_episode = Exists(Video.objects.available().filter(series=OuterRef("pk")))
         return (
             self.active()
-            .filter(episodes__in=Video.objects.available())
-            .distinct()
+            .filter(has_episode)
             .prefetch_related(
                 models.Prefetch("episodes", queryset=episodes, to_attr="_available_episodes"),
                 active_categories_prefetch(),

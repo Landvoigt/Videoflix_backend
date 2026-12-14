@@ -93,4 +93,4 @@ class Content(BaseModel):
 
     @property
     def thumbnail_url(self) -> str | None:
-        return self.thumbnail.url if self.thumbnail else None
+        return f"{self.thumbnail.url}?v={int(self.updated_at.timestamp())}" if self.thumbnail else None
