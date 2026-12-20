@@ -28,6 +28,13 @@ class TestSeriesModel:
     def test_episode_key_contains_season_and_number(self, series):
         assert make_episode(series, 1, 2).key == "dark-waters-s01e02"
 
+    def test_episode_key_of_a_long_series_keeps_season_and_number(self, db):
+        series = Series.objects.create(title="x" * 120)
+        keys = [make_episode(series, 1, number).key for number in (1, 2)]
+
+        assert [key[-7:] for key in keys] == ["-s01e01", "-s01e02"]
+        assert max(map(len, keys)) <= 70
+
     def test_episode_needs_season_and_number(self, series):
         video = Video(title="Half", series=series, season_number=1)
 

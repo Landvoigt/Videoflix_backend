@@ -19,8 +19,12 @@ def validate_not_in_future(year):
         raise ValidationError("The release year can't be in the future.")
 
 
+# Keys are part of file paths like "thumbnails/generated/<key>.jpg", which must fit into 100 characters.
+KEY_BASE_LENGTH = 70
+
+
 def unique_key(model, base, pk=None):
-    base = slugify(base)[:90] or model._meta.model_name
+    base = slugify(base)[:KEY_BASE_LENGTH] or model._meta.model_name
     key, counter = base, 2
     while model.objects.filter(key=key).exclude(pk=pk).exists():
         key = f"{base}-{counter}"

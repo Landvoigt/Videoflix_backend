@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from category.models import active_categories_prefetch
 from core.images import validate_image_content
-from core.models import IMAGE_EXTENSIONS, BaseQuerySet, Content, unique_key
+from core.models import IMAGE_EXTENSIONS, KEY_BASE_LENGTH, BaseQuerySet, Content, unique_key
 from core.visibility import access_prefetch, sees_everything, shared_with
 
 
@@ -115,7 +115,8 @@ class Video(Content):
 
     def _key_base(self):
         if self.is_episode:
-            return f"{self.series.key}-s{self.season_number:02}e{self.episode_number:02}"
+            number = f"-s{self.season_number:02}e{self.episode_number:02}"
+            return self.series.key[:KEY_BASE_LENGTH - len(number)] + number  # the number must not be cut off
         return self.title
 
     @property

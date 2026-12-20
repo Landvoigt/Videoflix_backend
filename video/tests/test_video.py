@@ -48,6 +48,13 @@ class TestVideoModel:
         assert make_video().key == "mein-film"
         assert make_video().key == "mein-film-2"
 
+    def test_longest_title_leaves_room_for_the_thumbnail_path(self, mock_enqueue):
+        videos = [make_video(title="x" * 120) for _ in range(2)]
+        for video in videos:
+            tasks.set_generated_thumbnail(video, f"thumbnails/generated/{video.key}.jpg")
+            video.refresh_from_db()
+            assert video.thumbnail.name == f"thumbnails/generated/{video.key}.jpg"
+
     def test_new_upload_is_converted_once(self, mock_enqueue):
         video = make_video()
         video.title = "Changed"
