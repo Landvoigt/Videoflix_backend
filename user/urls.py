@@ -7,6 +7,7 @@ app_name = "user"
 urlpatterns = [
     path("auth/register/", views.UserRegisterView.as_view(), name="user-register"),
     path("auth/verify-email/", views.EmailVerifyView.as_view(), name="email-verify"),
+    path("auth/verify-email/resend/", views.EmailVerifyResendView.as_view(), name="email-verify-resend"),
     path("auth/login/", views.SessionLoginView.as_view(), name="session-login"),
     path("auth/refresh/", views.SessionRefreshView.as_view(), name="session-refresh"),
     path("auth/logout/", views.SessionLogoutView.as_view(), name="session-logout"),

@@ -47,6 +47,10 @@ class EmailVerifySerializer(UidTokenSerializer):
     token_generator = email_verification_token
 
 
+class EmailVerifyResendSerializer(serializers.Serializer):
+    email = EmailField()
+
+
 class PasswordResetConfirmSerializer(UidTokenSerializer):
     token_generator = password_reset_token
 

@@ -1,4 +1,5 @@
 from .email_verify import EmailVerifyView
+from .email_verify_resend import EmailVerifyResendView
 from .password_change import PasswordChangeView
 from .password_reset import PasswordResetView
 from .password_reset_confirm import PasswordResetConfirmView
@@ -9,6 +10,7 @@ from .user_account import UserAccountView
 from .user_register import UserRegisterView
 
 __all__ = [
+    "EmailVerifyResendView",
     "EmailVerifyView",
     "PasswordChangeView",
     "PasswordResetConfirmView",

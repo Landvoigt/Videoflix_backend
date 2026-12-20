@@ -14,6 +14,7 @@ User = get_user_model()
 
 REGISTER_URL = "/api/auth/register/"
 VERIFY_URL = "/api/auth/verify-email/"
+RESEND_URL = "/api/auth/verify-email/resend/"
 LOGIN_URL = "/api/auth/login/"
 REFRESH_URL = "/api/auth/refresh/"
 LOGOUT_URL = "/api/auth/logout/"
@@ -77,6 +78,38 @@ class TestRegistration:
         params = {**link_params(mailoutbox[0]), "token": "abc-123"}
 
         assert api_client.post(VERIFY_URL, params, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+class TestResendVerification:
+    def test_new_link_activates_the_account(self, api_client, mailoutbox):
+        api_client.post(REGISTER_URL, {"email": "new@example.com", "username": "newviewer", "password": PASSWORD}, format="json")
+
+        response = api_client.post(RESEND_URL, {"email": "New@Example.com"}, format="json")
+
+        assert response.status_code == 200
+        assert len(mailoutbox) == 2
+        assert mailoutbox[1].to == ["new@example.com"]
+        assert api_client.post(VERIFY_URL, link_params(mailoutbox[1]), format="json").status_code == 200
+
+    def test_confirmed_disabled_and_unknown_emails_get_same_answer_without_email(self, api_client, user, mailoutbox):
+        User.objects.create_user(
+            email="disabled@example.com", username="disabled", password=PASSWORD, email_verified_at=timezone.now(), is_active=False
+        )
+        emails = [user.email, "disabled@example.com", "nobody@example.com"]
+        responses = [api_client.post(RESEND_URL, {"email": email}, format="json") for email in emails]
+
+        assert [response.status_code for response in responses] == [200, 200, 200]
+        assert len({response.json()["detail"] for response in responses}) == 1
+        assert mailoutbox == []
+
+    def test_rejects_invalid_email(self, api_client):
+        assert api_client.post(RESEND_URL, {"email": "nope"}, format="json").status_code == 400
+
+    def test_is_limited(self, api_client):
+        statuses = [api_client.post(RESEND_URL, {"email": "nobody@example.com"}, format="json").status_code for _ in range(6)]
+
+        assert statuses == [200] * 5 + [429]
 
 
 @pytest.mark.django_db
