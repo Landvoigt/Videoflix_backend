@@ -196,8 +196,8 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Videoflix API",
-    "DESCRIPTION": "Backend of the Videoflix streaming app.",
+    "TITLE": "Liamov API",
+    "DESCRIPTION": "Backend of the Liamov streaming app.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,

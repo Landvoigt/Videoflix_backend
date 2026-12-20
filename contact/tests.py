@@ -34,7 +34,7 @@ class TestContact:
         api_client.post(CONTACT_URL, {**MESSAGE, "last_name": "Love\nlace", "company": "ACME"}, format="json")
 
         mail = mailoutbox[0]
-        assert mail.subject == "Videoflix contact request from Ada Love lace"
+        assert mail.subject == "Liamov contact request from Ada Love lace"
         assert "Company: ACME" in mail.body
         assert "Email: ada@example.com" in mail.body
         assert mail.body.endswith("Hello!")

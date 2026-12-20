@@ -22,7 +22,7 @@ class ContactRequest:
 
     @property
     def subject(self):
-        return f"Videoflix contact request from {self.name}"
+        return f"Liamov contact request from {self.name}"
 
     @property
     def body(self):
