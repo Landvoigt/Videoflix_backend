@@ -67,26 +67,39 @@ def convert_video(video_id):
         return
     Video.objects.filter(pk=video_id).update(status=Video.Status.PROCESSING)
 
-    work_dir = video.hls_dir.with_name(f"{video.key}.tmp")
     try:
-        source = Path(video.source_file.path)
-        info = probe(source)
-        outputs = plan_outputs(info)
-        if needs_generated_thumbnail(video):
-            set_generated_thumbnail(video, extract_thumbnail(source, video.key, info.duration))
+        info, outputs = create_renditions(video)
+    except Exception:
+        logger.exception("Conversion of video %s failed", video_id)
+        Video.objects.filter(pk=video_id, source_file=video.source_file.name).update(status=Video.Status.FAILED)
+        raise
+    mark_ready(video, info, outputs)
 
-        shutil.rmtree(work_dir, ignore_errors=True)
+
+def create_renditions(video):
+    """Encode into a temporary folder, so a failed conversion leaves nothing behind."""
+    source = Path(video.source_file.path)
+    info = probe(source)
+    outputs = plan_outputs(info)
+    if needs_generated_thumbnail(video):
+        set_generated_thumbnail(video, extract_thumbnail(source, video.key, info.duration))
+
+    work_dir = video.hls_dir.with_name(f"{video.key}.tmp")
+    shutil.rmtree(work_dir, ignore_errors=True)
+    try:
         work_dir.mkdir(parents=True)
         encode_hls(source, work_dir, outputs, info)
         publish(work_dir, video.hls_dir)
     except Exception:
-        logger.exception("Conversion of video %s failed", video_id)
         shutil.rmtree(work_dir, ignore_errors=True)
-        Video.objects.filter(pk=video_id, source_file=video.source_file.name).update(status=Video.Status.FAILED)
         raise
+    return info, outputs
 
+
+def mark_ready(video, info, outputs):
+    """Only if the video did not get a new file in the meantime; the next job takes care of that one."""
     source_name, storage = video.source_file.name, video.source_file.storage
-    updated = Video.objects.filter(pk=video_id, source_file=source_name).update(
+    updated = Video.objects.filter(pk=video.pk, source_file=source_name).update(
         status=Video.Status.READY,
         duration=timedelta(seconds=round(info.duration)),
         max_resolution=outputs[-1].rendition.box_height,
@@ -94,10 +107,10 @@ def convert_video(video_id):
         updated_at=timezone.now(),
     )
     if not updated:
-        logger.info("Video %s got a new file during the conversion; leaving it to the next job", video_id)
+        logger.info("Video %s got a new file during the conversion; leaving it to the next job", video.pk)
         return
     invalidate_catalog_cache()
-    logger.info("Video %s converted (%s)", video_id, ", ".join(o.rendition.name for o in outputs))
+    logger.info("Video %s converted (%s)", video.pk, ", ".join(o.rendition.name for o in outputs))
     delete_source(storage, source_name)
 
 
@@ -200,36 +213,44 @@ def plan_outputs(info: SourceInfo) -> list[Output]:
 
 def build_hls_command(source: Path, work_dir: Path, outputs: list[Output], info: SourceInfo) -> list[str]:
     """One ffmpeg run: the source is decoded once and encoded into all renditions in parallel."""
-    count = len(outputs)
-    splits = "".join(f"[s{i}]" for i in range(count))
-    scales = ";".join(f"[s{i}]scale={o.width}:{o.height}[v{i}]" for i, o in enumerate(outputs))
-
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-i", str(source),
-        "-filter_complex", f"[0:v]split={count}{splits};{scales}",
-    ]
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(source), "-filter_complex", scale_filter(outputs)]
     for i, output in enumerate(outputs):
-        kbps = output.rendition.video_kbps
-        cmd += [
-            "-map", f"[v{i}]",
-            f"-b:v:{i}", f"{kbps}k", f"-maxrate:v:{i}", f"{kbps}k", f"-bufsize:v:{i}", f"{kbps * 2}k",
-        ]
-        if info.has_audio:
-            cmd += ["-map", "0:a:0"]
+        cmd += stream_args(i, output.rendition.video_kbps, info.has_audio)
+    cmd += codec_args(info.has_audio)
+    cmd += hls_args(work_dir, outputs, info.has_audio)
+    return cmd
 
-    cmd += [
+
+def scale_filter(outputs: list[Output]) -> str:
+    """Split the picture once per rendition and scale each copy."""
+    splits = "".join(f"[s{i}]" for i in range(len(outputs)))
+    scales = ";".join(f"[s{i}]scale={o.width}:{o.height}[v{i}]" for i, o in enumerate(outputs))
+    return f"[0:v]split={len(outputs)}{splits};{scales}"
+
+
+def stream_args(index: int, kbps: int, has_audio: bool) -> list[str]:
+    args = [
+        "-map", f"[v{index}]",
+        f"-b:v:{index}", f"{kbps}k", f"-maxrate:v:{index}", f"{kbps}k", f"-bufsize:v:{index}", f"{kbps * 2}k",
+    ]
+    return args + ["-map", "0:a:0"] if has_audio else args
+
+
+def codec_args(has_audio: bool) -> list[str]:
+    video = [
         "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
         "-sc_threshold", "0", "-force_key_frames", f"expr:gte(t,n_forced*{KEYFRAME_SECONDS})",
     ]
-    if info.has_audio:
-        cmd += ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
+    audio = ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
+    return video + audio if has_audio else video
 
+
+def hls_args(work_dir: Path, outputs: list[Output], has_audio: bool) -> list[str]:
     stream_map = " ".join(
-        f"v:{i},a:{i},name:{o.rendition.name}" if info.has_audio else f"v:{i},name:{o.rendition.name}"
+        f"v:{i},a:{i},name:{o.rendition.name}" if has_audio else f"v:{i},name:{o.rendition.name}"
         for i, o in enumerate(outputs)
     )
-    cmd += [
+    return [
         "-f", "hls",
         "-hls_time", str(SEGMENT_SECONDS),
         "-hls_playlist_type", "vod",
@@ -239,7 +260,6 @@ def build_hls_command(source: Path, work_dir: Path, outputs: list[Output], info:
         "-var_stream_map", stream_map,
         str(work_dir / "%v.m3u8"),
     ]
-    return cmd
 
 
 def encode_hls(source: Path, work_dir: Path, outputs: list[Output], info: SourceInfo):
