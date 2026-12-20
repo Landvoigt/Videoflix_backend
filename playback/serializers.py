@@ -5,8 +5,11 @@ from video.serializers import VideoSerializer
 from .models import WatchProgress
 
 
+MAX_POSITION = 2**31 - 1  # largest value of the database column
+
+
 class WatchProgressSerializer(serializers.ModelSerializer):
-    position = serializers.IntegerField(min_value=0)
+    position = serializers.IntegerField(min_value=0, max_value=MAX_POSITION)
 
     class Meta:
         model = WatchProgress

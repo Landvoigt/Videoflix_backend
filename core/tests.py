@@ -4,6 +4,7 @@ import pytest
 from django.contrib import admin
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from core.cache import MOVIE_LIST_CACHE_KEY
 from core.models import validate_not_in_future
@@ -147,3 +148,16 @@ def test_release_year_must_not_be_in_the_future():
     validate_not_in_future(date.today().year)
     with pytest.raises(ValidationError):
         validate_not_in_future(date.today().year + 1)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_catalog_cached_by_another_request_during_a_change_is_dropped_after_the_commit(auth_client):
+    video = Video.objects.create(title="Old", status=Video.Status.READY)
+    outdated = [{"title": "Old", "categories": [], "_access": None}]
+
+    with transaction.atomic():
+        video.title = "New"
+        video.save()
+        cache.set(MOVIE_LIST_CACHE_KEY, outdated)  # somebody else asked before the commit
+
+    assert [item["title"] for item in auth_client.get("/api/videos/").json()] == ["New"]

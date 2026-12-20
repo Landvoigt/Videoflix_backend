@@ -48,10 +48,11 @@ class TestProgress:
 
         assert save(auth_client, profile, video, 999).json()["position"] == 60
 
-    def test_rejects_negative_position_and_unknown_video(self, auth_client, profile):
+    def test_rejects_impossible_position_and_unknown_video(self, auth_client, profile):
         video = make_video()
 
         assert save(auth_client, profile, video, -1).status_code == 400
+        assert save(auth_client, profile, video, 10**12).status_code == 400
         missing = Video(key="missing")
         assert save(auth_client, profile, missing, 10).status_code == 404
 

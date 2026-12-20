@@ -182,6 +182,15 @@ class TestRefreshAndLogout:
         assert response.status_code == 401
         assert response.json()["code"] == "session_expired"
 
+    def test_refresh_ends_the_session_of_a_deleted_user(self, api_client, user):
+        login(api_client)
+        User.objects.filter(pk=user.pk).delete()
+
+        response = api_client.post(REFRESH_URL)
+
+        assert response.status_code == 401
+        assert response.json()["code"] == "session_expired"
+
     def test_logout_invalidates_refresh_token(self, api_client, user):
         refresh = login(api_client).cookies[COOKIE].value
 

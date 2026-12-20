@@ -9,6 +9,7 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from user.models import User
 from user.serializers.account import UserSerializer
 
 
@@ -61,7 +62,7 @@ class Session:
         serializer = TokenRefreshSerializer(data={"refresh": RefreshCookie.read(request)})
         try:
             serializer.is_valid(raise_exception=True)
-        except (AuthenticationFailed, TokenError, ValidationError) as error:
+        except (AuthenticationFailed, TokenError, ValidationError, User.DoesNotExist) as error:
             raise SessionExpired from error
 
         response = Response({"access": serializer.validated_data["access"]})
