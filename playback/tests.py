@@ -38,6 +38,29 @@ class TestProgress:
         assert auth_client.delete(url).status_code == 204
         assert not WatchProgress.objects.exists()
 
+    def test_clearing_the_history_removes_only_this_profile(self, auth_client, profile):
+        from user_profile.models import Profile
+
+        other = Profile.objects.create(user=profile.user, name="Ben", avatar_id=2)
+        first, second = make_video("One"), make_video("Two")
+        for target in (profile, other):
+            save(auth_client, target, first, 120)
+        save(auth_client, profile, second, 60)
+
+        assert auth_client.delete(f"{PROFILES_URL}{profile.pk}/progress/").status_code == 204
+        assert list(WatchProgress.objects.values_list("profile", flat=True)) == [other.pk]
+        assert continue_watching(auth_client, profile) == []
+
+    def test_clearing_someone_elses_history_is_not_found(self, auth_client, django_user_model):
+        from user_profile.models import Profile
+
+        stranger = django_user_model.objects.create_user(email="s@example.com", username="stranger", password="x-Secret-9")
+        foreign = Profile.objects.create(user=stranger, name="Other", avatar_id=2)
+        WatchProgress.objects.create(profile=foreign, video=make_video(), position=10)
+
+        assert auth_client.delete(f"{PROFILES_URL}{foreign.pk}/progress/").status_code == 404
+        assert WatchProgress.objects.count() == 1
+
     def test_near_the_end_counts_as_completed(self, auth_client, profile):
         video = make_video(minutes=100)
 

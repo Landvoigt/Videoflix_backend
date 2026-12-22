@@ -20,6 +20,14 @@ class ContinueWatchingView(ProfileScopedMixin, APIView):
         return Response(with_absolute_urls(request, ContinueWatchingSerializer(items, many=True).data))
 
 
+class WatchHistoryView(ProfileScopedMixin, APIView):
+    @extend_schema(request=None, responses={204: None})
+    def delete(self, request, profile_id):
+        """Forgets every saved position of the profile (empties "continue watching")."""
+        WatchProgress.objects.filter(profile=self.get_profile()).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class WatchProgressView(ProfileScopedMixin, APIView):
     @extend_schema(responses=WatchProgressSerializer)
     def get(self, request, profile_id, video_key):
