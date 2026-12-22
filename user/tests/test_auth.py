@@ -260,6 +260,22 @@ class TestAccount:
         assert auth_client.delete(ACCOUNT_URL, {"password": PASSWORD}, format="json").status_code == 204
         assert not User.objects.filter(pk=user.pk).exists()
 
+    def test_password_guesses_are_limited_but_reading_the_account_is_not(self, auth_client):
+        wrong = {"current_password": "wrong", "password": "N3w-Secret-Pass!"}
+        guesses = [auth_client.post(PASSWORD_CHANGE_URL, wrong, format="json").status_code for _ in range(6)]
+        guesses += [auth_client.delete(ACCOUNT_URL, {"password": "wrong"}, format="json").status_code for _ in range(5)]
+
+        assert guesses == [400] * 10 + [429]
+        assert all(auth_client.get(ACCOUNT_URL).status_code == 200 for _ in range(15))
+
+
+@pytest.mark.django_db
+class TestGeneralLimit:
+    def test_anonymous_requests_are_limited_per_ip(self, api_client):
+        statuses = [api_client.post(REFRESH_URL).status_code for _ in range(61)]
+
+        assert statuses == [401] * 60 + [429]
+
 
 @pytest.mark.django_db
 class TestCleanup:

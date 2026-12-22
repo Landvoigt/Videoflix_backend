@@ -8,6 +8,11 @@ from user.services.session import RefreshCookie, Session
 
 
 class UserAccountView(APIView):
+    def get_throttles(self):
+        # Deleting checks the password, so it shares the strict limit of the password change.
+        self.throttle_scope = "password" if self.request.method == "DELETE" else None
+        return super().get_throttles()
+
     @extend_schema(responses=UserSerializer)
     def get(self, request):
         return Response(UserSerializer(request.user).data)

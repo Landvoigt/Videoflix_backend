@@ -183,11 +183,17 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
+    # Every request counts against anon (per IP) or user (per account); views with a scope also against that scope.
     "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
         "rest_framework.throttling.ScopedRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "user": "600/min",
         "auth": "10/min",
+        "password": "10/hour",
         "email": "5/hour",
         "contact": "5/hour",
     },
