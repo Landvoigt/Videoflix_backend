@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
 from django.contrib.admin.options import ActionLocation
+from django.utils.html import format_html
 
 
 AUDIT_FIELDS = ("created_at", "created_by", "updated_at", "updated_by")
@@ -47,3 +48,25 @@ class BaseAdmin(admin.ModelAdmin):
             changed += 1
         state = "activated" if active else "deactivated"
         self.message_user(request, f"{changed} item(s) {state}.", messages.SUCCESS)
+
+
+admin.site.site_header = "Liamov administration"
+admin.site.site_title = "Liamov admin"
+admin.site.index_title = "Films, series and users"
+
+
+def image_preview(image, height=48):
+    """Small picture of an uploaded image for list and form pages."""
+    if not image:
+        return "–"
+    return format_html('<img src="{}" alt="" style="height:{}px;width:auto;border-radius:4px;display:block">', image.url, height)
+
+
+def duration_text(value):
+    """timedelta or seconds as h:mm:ss (m:ss under an hour)."""
+    if value is None:
+        return "–"
+    seconds = int(value if isinstance(value, (int, float)) else value.total_seconds())
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"

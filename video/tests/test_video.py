@@ -418,3 +418,19 @@ class TestAdmin:
         make_ready_video(title="Pilot", series=series, season_number=1, episode_number=1)
 
         assert "Pilot" in admin_client.get(f"/admin/series/series/{series.pk}/change/").content.decode()
+
+    def test_add_episode_link_preselects_the_series(self, admin_client):
+        series = Series.objects.create(title="Show")
+        page = admin_client.get(f"/admin/series/series/{series.pk}/change/").content.decode()
+        assert f"/admin/video/episode/add/?series={series.pk}" in page
+
+        form = admin_client.get(f"/admin/video/episode/add/?series={series.pk}").context["adminform"].form
+        assert str(form.initial["series"]) == str(series.pk)
+
+    def test_lists_show_readable_status_and_duration(self, admin_client):
+        make_ready_video(title="A Film", duration=timedelta(seconds=90))
+
+        page = admin_client.get("/admin/video/film/").content.decode()
+
+        assert ">Ready</span>" in page
+        assert "1:30" in page

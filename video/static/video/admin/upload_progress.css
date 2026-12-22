@@ -1,0 +1,64 @@
+.upload-progress {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 0.45);
+}
+
+.upload-progress__box {
+  width: min(420px, calc(100vw - 40px));
+  padding: 24px 28px;
+  border-radius: 8px;
+  background: var(--body-bg, #fff);
+  color: var(--body-fg, #333);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
+}
+
+.upload-progress__title {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.upload-progress__track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--darkened-bg, #eee);
+}
+
+.upload-progress__bar {
+  width: 0;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--button-bg, #79aec8);
+  transition: width 0.2s ease;
+}
+
+.upload-progress--saving .upload-progress__bar {
+  animation: upload-progress-pulse 1.2s ease-in-out infinite;
+}
+
+.upload-progress--error .upload-progress__bar {
+  background: var(--error-fg, #ba2121);
+}
+
+.upload-progress__info {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-progress__hint {
+  margin: 12px 0 0;
+  color: var(--body-quiet-color, #666);
+  font-size: 12px;
+}
+
+@keyframes upload-progress-pulse {
+  50% { opacity: 0.55; }
+}

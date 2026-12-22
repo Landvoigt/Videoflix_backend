@@ -44,7 +44,7 @@ class UserAdmin(BaseUserAdmin):
     inlines = [ProfileInline]
 
     ordering = ("email",)
-    list_display = ("email", "username", "first_name", "last_name", "is_active", "is_staff", "created_at", "last_login")
+    list_display = ("email", "username", "first_name", "last_name", "email_verified", "is_active", "is_staff", "created_at", "last_login")
     list_filter = ("is_active", "is_staff", "is_superuser")
     search_fields = ("email", "username", "first_name", "last_name")
     readonly_fields = ("email_verified_at", "last_login", "created_at", "updated_at", "created_by", "updated_by")
@@ -55,6 +55,10 @@ class UserAdmin(BaseUserAdmin):
         ("Permissions", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
         ("History", {"fields": ("email_verified_at", "last_login", "created_at", "created_by", "updated_at", "updated_by")}),
     )
+    @admin.display(description="Verified", boolean=True, ordering="email_verified_at")
+    def email_verified(self, user):
+        return user.is_email_verified
+
     add_fieldsets = (
         (None, {"classes": ("wide",), "fields": ("email", "username", "usable_password", "password1", "password2")}),
     )
